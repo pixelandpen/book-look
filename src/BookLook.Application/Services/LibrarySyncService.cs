@@ -255,15 +255,14 @@ public sealed class LibrarySyncService(
             }
             else
             {
-                if (remote.CheckedOutOn is { } reportedCheckoutDate &&
-                    reportedCheckoutDate < existingRecord.FirstCheckedOutOn)
+                if (remote.CheckedOutOn is { } reportedCheckoutDate)
                 {
                     existingRecord.FirstCheckedOutOn = reportedCheckoutDate;
                 }
 
                 existingRecord.DueDate = remote.DueDate;
                 existingRecord.RenewalCount = Math.Max(existingRecord.RenewalCount, remote.RenewalCount);
-                existingRecord.MaxRenewals = remote.MaxRenewals ?? existingRecord.MaxRenewals;
+                existingRecord.MaxRenewals = remote.MaxRenewals is > 0 ? remote.MaxRenewals : null;
                 existingRecord.HasHoldsByOthers = remote.HasHoldsByOthers;
                 existingRecord.IsRenewable = remote.IsRenewable && !remote.HasHoldsByOthers;
                 existingRecord.RenewalBlockReason = remote.HasHoldsByOthers

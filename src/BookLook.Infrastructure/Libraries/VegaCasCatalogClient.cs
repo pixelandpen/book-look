@@ -581,13 +581,15 @@ public sealed class VegaCasCatalogClient(
                 ?? $"{baseUrl}/search/card?id={Uri.EscapeDataString(catalogId)}";
 
             var checkedOutOn = LibraryParsingHelpers.TryParseLibraryDate(
-                LibraryParsingHelpers.GetStringProperty(entry, "checkedOutDate", "checkoutDate", "outDate", "dateCheckedOut"));
+                LibraryParsingHelpers.GetStringProperty(entry, "checkOutDate", "checkedOutDate", "checkoutDate", "outDate", "dateCheckedOut"));
             var dueDate = LibraryParsingHelpers.TryParseLibraryDate(
                 LibraryParsingHelpers.GetStringProperty(entry, "dueDate", "due", "dateDue"))
                 ?? fallbackToday.AddDays(14);
 
             var renewals = LibraryParsingHelpers.GetIntProperty(entry, "renewalCount", "numberOfRenewals", "renewalsUsed", "renewals") ?? 0;
-            var maxRenewals = LibraryParsingHelpers.GetIntProperty(entry, "maxRenewals", "renewalLimit", "maxNumberOfRenewals");
+            var rawMaxRenewals = LibraryParsingHelpers.GetIntProperty(entry, "maxRenewals", "renewalLimit", "maxNumberOfRenewals");
+            // Vega Discover returns 0 when no fixed renewal cap is reported; only treat positive numbers as a hard cap.
+            var maxRenewals = rawMaxRenewals is > 0 ? rawMaxRenewals : null;
             var statusMessage = LibraryParsingHelpers.GetStringProperty(
                 entry,
                 "renewalMessage",
@@ -659,17 +661,18 @@ public sealed class VegaCasCatalogClient(
 
             var statusRaw = LibraryParsingHelpers.GetStringProperty(entry, "status", "holdStatus", "statusMessage", "statusCode")
                 ?? GetNestedString(entry, "status", "name", "code", "label");
-            var pickupLocation = LibraryParsingHelpers.GetStringProperty(entry, "pickupLocation", "pickupBranch", "branch", "pickupLocationName")
+            var pickupLocation = LibraryParsingHelpers.GetStringProperty(entry, "pickupLocation", "pickupBranch", "location", "branch", "pickupLocationName")
                 ?? GetNestedString(entry, "pickupLocation", "name", "displayName", "label")
                 ?? GetNestedString(entry, "location", "name", "displayName", "label");
             var pickupBy = LibraryParsingHelpers.TryParseLibraryDate(
-                LibraryParsingHelpers.GetStringProperty(entry, "pickupByDate", "holdExpirationDate", "notNeededAfterDate", "pickupDate"));
+                LibraryParsingHelpers.GetStringProperty(entry, "pickupByDate", "expirationDate", "holdExpirationDate", "notNeededAfterDate", "neededBy", "pickupDate"));
             var placedOn = LibraryParsingHelpers.TryParseLibraryDate(
                 LibraryParsingHelpers.GetStringProperty(entry, "placedDate", "requestDate", "createdDate", "placed"));
-            var queuePosition = LibraryParsingHelpers.GetIntProperty(entry, "queuePosition", "position", "priority", "holdQueuePosition");
+            var queuePosition = LibraryParsingHelpers.GetIntProperty(entry, "queuePosition", "priority", "position", "holdQueuePosition");
             var isReady = LibraryParsingHelpers.GetBoolProperty(entry, "readyForPickup", "isReady", "availableForPickup", "isReadyForPickup");
+            var isFrozen = LibraryParsingHelpers.GetBoolProperty(entry, "frozen", "isFrozen", "suspended") ?? false;
 
-            var status = ParseHoldStatus(statusRaw, isReady);
+            var status = isFrozen ? HoldStatus.Suspended : ParseHoldStatus(statusRaw, isReady);
 
             results.Add(new RemoteHoldItem(
                 ExternalHoldId: holdId,
@@ -798,6 +801,8 @@ public sealed class VegaCasCatalogClient(
         if (raw.Contains("ready", StringComparison.OrdinalIgnoreCase) ||
             raw.Contains("pickup", StringComparison.OrdinalIgnoreCase) ||
             raw.Contains("available", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(raw, "ItemReadyToPickUp", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(raw, "BibReadyToPickUp", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(raw, "i", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(raw, "j", StringComparison.OrdinalIgnoreCase))
         {

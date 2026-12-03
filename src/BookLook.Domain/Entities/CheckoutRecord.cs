@@ -92,7 +92,7 @@ public sealed class CheckoutRecord
                 $"Item is {daysOverdue} {(daysOverdue == 1 ? "day" : "days")} past due and cannot be renewed.");
         }
 
-        if (MaxRenewals is { } max && RenewalCount >= max)
+        if (MaxRenewals is > 0 and var max && RenewalCount >= max)
         {
             return new MaxRenewalsReached(
                 Id,
@@ -118,7 +118,7 @@ public sealed class CheckoutRecord
         LastRenewalMessage = message;
         LastSyncedAt = now;
 
-        if (MaxRenewals is { } max && RenewalCount >= max)
+        if (MaxRenewals is > 0 and var max && RenewalCount >= max)
         {
             IsRenewable = false;
             RenewalBlockReason = $"Maximum renewals ({max}) reached.";

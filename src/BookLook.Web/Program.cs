@@ -86,14 +86,15 @@ var otel = builder.Services.AddOpenTelemetry()
         }
     });
 
-// Reverse proxy support for https://globalaudience.ca/book-look behind Nginx/Caddy
+// Reverse proxy support for https://globalaudience.ca/book-look behind Apache/Nginx/Caddy
+// Note: XForwardedPrefix is intentionally omitted because BOOKLOOK_PATH_BASE handles the prefix via UsePathBase
+// and proxies that forward /book-look/ in the request path would otherwise double PathBase to /book-look/book-look.
 builder.Services.Configure<ForwardedHeadersOptions>(forwarded =>
 {
     forwarded.ForwardedHeaders =
         ForwardedHeaders.XForwardedFor |
         ForwardedHeaders.XForwardedProto |
-        ForwardedHeaders.XForwardedHost |
-        ForwardedHeaders.XForwardedPrefix;
+        ForwardedHeaders.XForwardedHost;
     forwarded.KnownIPNetworks.Clear();
     forwarded.KnownProxies.Clear();
 });

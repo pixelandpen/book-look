@@ -97,6 +97,38 @@ public sealed class LibraryParsersTests
     }
 
     [Fact]
+    public void ParseVegaCheckoutsJson_ParsesCheckOutDateCamelCaseAndIgnoresZeroMaxRenewals()
+    {
+        const string json = """
+        [
+          {
+            "id": "vega-chk-99",
+            "recordId": "bib-777",
+            "resource": {
+              "id": "res-777",
+              "title": "Half Baked Harvest Quick & Cozy",
+              "materialType": "Book"
+            },
+            "checkOutDate": "2026-11-14T15:30:00Z",
+            "dueDate": "2026-12-05T23:59:59Z",
+            "renewalCount": 1,
+            "maxRenewals": 0
+          }
+        ]
+        """;
+
+        var items = VegaCasCatalogClient.ParseVegaCheckoutsJson(json, "https://kpl-kitch.ca.iiivega.com", Today);
+        var item = Assert.Single(items);
+
+        Assert.Equal("Half Baked Harvest Quick & Cozy", item.Title);
+        Assert.Equal(new DateOnly(2026, 11, 14), item.CheckedOutOn);
+        Assert.Equal(new DateOnly(2026, 12, 5), item.DueDate);
+        Assert.Equal(1, item.RenewalCount);
+        Assert.Null(item.MaxRenewals);
+        Assert.True(item.IsRenewable);
+    }
+
+    [Fact]
     public void ParseVegaHoldsAndProfileJson_ExtractsReadyForPickupAndAccountSummary()
     {
         const string holdsJson = """

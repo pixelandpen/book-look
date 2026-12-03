@@ -79,6 +79,16 @@ function formatDateRange(item) {
   return `Out ${start} • Due ${formatDate(item.dueDate)}`;
 }
 
+function formatRenewals(item) {
+  if (item.maxRenewals != null && item.maxRenewals > 0) {
+    return `Renewals: ${item.renewalCount}/${item.maxRenewals}`;
+  }
+  if (item.renewalCount <= 0) {
+    return "Not renewed yet";
+  }
+  return item.renewalCount === 1 ? "Renewed 1 time" : `Renewed ${item.renewalCount} times`;
+}
+
 function renderCheckoutCard(item) {
   const libClass = item.libraryShortCode === "KPL" ? "badge-kpl" : "badge-wpl";
   const readBadge = item.wasReadOrUsed === true
@@ -121,7 +131,7 @@ function renderCheckoutCard(item) {
 
       <div class="meta-row">
         <span>${escapeHtml(formatDateRange(item))}</span>
-        <span>Renewals: ${item.renewalCount}${item.maxRenewals != null ? `/${item.maxRenewals}` : ""}</span>
+        <span>${escapeHtml(formatRenewals(item))}</span>
         ${item.callNumber ? `<span>${escapeHtml(item.callNumber)}</span>` : ""}
       </div>
 

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>BookLook.UnitTests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\BookLook.Domain\BookLook.Domain.csproj" />
+    <ProjectReference Include="..\..\src\BookLook.Application\BookLook.Application.csproj" />
+    <ProjectReference Include="..\..\src\BookLook.Infrastructure\BookLook.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

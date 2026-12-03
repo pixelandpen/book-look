@@ -1,0 +1,31 @@
+# Local development infrastructure (PostgreSQL 17 + Redis 7)
+# Run: docker compose -f docker-compose.dev.yml up -d
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: booklook
+      POSTGRES_USER: booklook
+      POSTGRES_PASSWORD: booklook_dev_password
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - booklook_dev_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U booklook -d booklook"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  booklook_dev_pgdata:

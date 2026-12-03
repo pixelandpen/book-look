@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BookLook.Domain/BookLook.Domain.csproj" />
+    <Project Path="src/BookLook.Application/BookLook.Application.csproj" />
+    <Project Path="src/BookLook.Infrastructure/BookLook.Infrastructure.csproj" />
+    <Project Path="src/BookLook.Web/BookLook.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BookLook.UnitTests/BookLook.UnitTests.csproj" />
+    <Project Path="tests/BookLook.IntegrationTests/BookLook.IntegrationTests.csproj" />
+  </Folder>
+</Solution>

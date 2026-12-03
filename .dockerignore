@@ -1,0 +1,12 @@
+bin/
+obj/
+.git/
+.vs/
+.idea/
+.env
+.env.*
+!.env.example
+book-look-idea.md
+*.db
+*.sqlite
+TestResults/

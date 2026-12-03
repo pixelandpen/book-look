@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Book Look — Family Library Tracker</title>
+
+  <!-- iPhone / iOS Home Screen Web App (PWA) metadata -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Book Look" />
+  <meta name="theme-color" content="#1B4D3E" />
+
+  <link rel="manifest" href="{{BASE_PATH}}/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="{{BASE_PATH}}/icons/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="{{BASE_PATH}}/icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="{{BASE_PATH}}/styles.css" />
+
+  <script>
+    window.__BOOKLOOK_BASE_PATH__ = "{{BASE_PATH}}";
+  </script>
+</head>
+<body>
+  <!-- Passphrase Gate (shown only when HouseholdPassphrase is configured in production) -->
+  <div id="auth-gate" class="auth-gate hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="auth-card">
+      <div class="brand-mark-lg" aria-hidden="true">BL</div>
+      <h1 id="auth-title">Book Look</h1>
+      <p class="muted">Enter your household passphrase to view KPL &amp; WPL checkouts.</p>
+      <form id="auth-form">
+        <label class="field">
+          <span>Household Passphrase</span>
+          <input type="password" id="auth-passphrase" autocomplete="current-password" required placeholder="Enter passphrase" />
+        </label>
+        <p id="auth-error" class="form-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block">Unlock Book Look</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main Application Shell -->
+  <div id="app-shell" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">BL</div>
+          <div>
+            <div class="brand-title">Book Look</div>
+            <div class="brand-sub">Kitchener &amp; Waterloo Public Libraries</div>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-sync-all" class="btn btn-primary btn-sm" type="button">
+            <span class="btn-icon" aria-hidden="true">↻</span>
+            <span>Sync All</span>
+          </button>
+          <button id="btn-logout" class="btn btn-ghost btn-sm hidden" type="button" title="Lock household session">
+            Lock
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <div id="demo-banner" class="banner banner-info hidden">
+        <strong>Demo Mode Active:</strong> Showing simulated KPL &amp; WPL checkouts so you can try renewals, hold blocks, and ratings without real cards. Set <code>BOOKLOOK_USE_DEMO_PROVIDERS=false</code> for live library portals.
+      </div>
+
+      <!-- TAB 1: DASHBOARD / DUE SOON -->
+      <section id="view-dashboard" class="view active" aria-label="Due Soon Dashboard">
+        <div class="filter-pills" id="dashboard-library-filters" style="margin-bottom: 12px;" role="group" aria-label="Filter Due Soon by library">
+          <button class="pill active" data-library="" type="button">All Libraries</button>
+          <button class="pill" data-library="Kpl" type="button">Kitchener (KPL)</button>
+          <button class="pill" data-library="Wpl" type="button">Waterloo (WPL)</button>
+        </div>
+
+        <div class="stats-grid" id="stats-grid">
+          <div class="stat-card stat-danger">
+            <div class="stat-value" id="stat-overdue">0</div>
+            <div class="stat-label">Past Due</div>
+          </div>
+          <div class="stat-card stat-warn">
+            <div class="stat-value" id="stat-almost">0</div>
+            <div class="stat-label">Almost Due</div>
+          </div>
+          <div class="stat-card stat-pickup">
+            <div class="stat-value" id="stat-ready-holds">0</div>
+            <div class="stat-label">Holds Ready</div>
+          </div>
+          <div class="stat-card stat-ok">
+            <div class="stat-value" id="stat-active">0</div>
+            <div class="stat-label">Checked Out</div>
+          </div>
+        </div>
+
+        <div id="quick-actions" class="action-bar hidden">
+          <button id="btn-renew-all-almost-due" class="btn btn-accent" type="button">
+            Renew Eligible Almost-Due Items (<span id="renewable-count">0</span>)
+          </button>
+        </div>
+
+        <div id="dashboard-empty" class="empty-state hidden">
+          <h2>Welcome to Book Look</h2>
+          <p>Add a Kitchener Public Library (<code>kpl-kitch.ca.iiivega.com</code>) or Waterloo Public Library (<code>wpl-kitch.ca.iiivega.com</code>) card under <strong>Cards</strong>, then tap <strong>Sync All</strong> to track due dates, holds ready for pickup, renewals, and ratings.</p>
+          <button id="btn-empty-add-card" class="btn btn-primary" type="button">Add First Library Card</button>
+        </div>
+
+        <div id="section-ready-holds" class="item-section hidden">
+          <h2 class="section-heading section-pickup">Holds Ready for Pickup</h2>
+          <div id="list-ready-holds" class="cards-stack"></div>
+        </div>
+
+        <div id="section-overdue" class="item-section hidden">
+          <h2 class="section-heading section-danger">Past Due — Return Immediately</h2>
+          <div id="list-overdue" class="cards-stack"></div>
+        </div>
+
+        <div id="section-almost" class="item-section hidden">
+          <h2 class="section-heading section-warn">Almost Due — Renew or Return</h2>
+          <div id="list-almost" class="cards-stack"></div>
+        </div>
+
+        <div id="section-ontime" class="item-section hidden">
+          <h2 class="section-heading section-ok">Checked Out &amp; On Time</h2>
+          <div id="list-ontime" class="cards-stack"></div>
+        </div>
+
+        <div id="section-other-holds" class="item-section hidden">
+          <h2 class="section-heading">Other Active Holds (In Transit / Waiting)</h2>
+          <div id="list-other-holds" class="cards-stack"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: HISTORY & RATINGS -->
+      <section id="view-history" class="view hidden" aria-label="Checkout History and Ratings">
+        <div class="view-header">
+          <h1>History &amp; Ratings</h1>
+          <p class="muted">Track whether each item was read or used, rate it out of 5 (or N/A), and view the full checkout-to-return date range.</p>
+        </div>
+
+        <div class="filters-bar">
+          <input id="history-search" class="search-input" type="search" placeholder="Search title, author, member, ISBN..." />
+          <div class="filter-pills" id="history-filters">
+            <button class="pill active" data-status="all" type="button">All</button>
+            <button class="pill" data-status="active" type="button">Active</button>
+            <button class="pill" data-status="returned" type="button">Returned</button>
+            <button class="pill" data-read="true" type="button">Read / Used</button>
+            <button class="pill" data-read="false" type="button">Not Read</button>
+            <button class="pill" data-library="Kpl" type="button">KPL</button>
+            <button class="pill" data-library="Wpl" type="button">WPL</button>
+          </div>
+        </div>
+
+        <div id="history-list" class="cards-stack"></div>
+      </section>
+
+      <!-- TAB 3: CATALOGUE -->
+      <section id="view-catalog" class="view hidden" aria-label="Saved Library Catalogue">
+        <div class="view-header">
+          <h1>Family Catalogue</h1>
+          <p class="muted">Every book and media item synced from KPL &amp; WPL, stored permanently in PostgreSQL.</p>
+        </div>
+
+        <div class="filters-bar">
+          <input id="catalog-search" class="search-input" type="search" placeholder="Search saved catalogue..." />
+          <div class="filter-pills" id="catalog-filters">
+            <button class="pill active" data-library="" type="button">All Libraries</button>
+            <button class="pill" data-library="Kpl" type="button">KPL (kpl.org)</button>
+            <button class="pill" data-library="Wpl" type="button">WPL (wpl.ca)</button>
+          </div>
+        </div>
+
+        <div id="catalog-list" class="cards-stack"></div>
+      </section>
+
+      <!-- TAB 4: FAMILY CARDS -->
+      <section id="view-cards" class="view hidden" aria-label="Household Library Cards">
+        <div class="view-header row-between">
+          <div>
+            <h1>Family Cards</h1>
+            <p class="muted">Library cards &amp; PINs are encrypted at rest with AES-256-GCM and never stored in Git.</p>
+          </div>
+          <button id="btn-add-card" class="btn btn-primary btn-sm" type="button">+ Add Card</button>
+        </div>
+
+        <div id="members-list" class="cards-stack"></div>
+
+        <div class="ios-tip-card">
+          <h3>Install on iPhone</h3>
+          <p class="muted">In Safari on your iPhone, open <strong>Book Look</strong>, tap the <strong>Share</strong> icon, and choose <strong>Add to Home Screen</strong> for a full-screen app experience.</p>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Tab Navigation (iPhone-friendly with safe-area padding) -->
+    <nav class="bottom-nav" aria-label="Primary Navigation">
+      <button class="nav-tab active" data-view="dashboard" type="button">
+        <span class="nav-icon" aria-hidden="true">⏰</span>
+        <span>Due Soon</span>
+      </button>
+      <button class="nav-tab" data-view="history" type="button">
+        <span class="nav-icon" aria-hidden="true">★</span>
+        <span>History</span>
+      </button>
+      <button class="nav-tab" data-view="catalog" type="button">
+        <span class="nav-icon" aria-hidden="true">📚</span>
+        <span>Catalogue</span>
+      </button>
+      <button class="nav-tab" data-view="cards" type="button">
+        <span class="nav-icon" aria-hidden="true">🪪</span>
+        <span>Cards</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Modal: Add / Edit Library Card -->
+  <div id="member-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="member-modal-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="member-modal-title">Add Library Card</h2>
+        <button class="icon-btn" id="close-member-modal" type="button" aria-label="Close">✕</button>
+      </div>
+      <form id="member-form">
+        <input type="hidden" id="member-id" />
+        <label class="field">
+          <span>Display Name (Nickname)</span>
+          <input type="text" id="member-name" required maxlength="80" placeholder="e.g. Jordan" />
+        </label>
+        <label class="field">
+          <span>First and Last Name (for library login)</span>
+          <input type="text" id="member-fullname" autocomplete="name" maxlength="120" placeholder="e.g. Jordan Smith" />
+          <small class="hint" id="member-fullname-hint">Required by KPL &amp; WPL login. Encrypted with AES-256-GCM at rest.</small>
+        </label>
+        <label class="field">
+          <span>Library System</span>
+          <select id="member-library">
+            <option value="Kpl">Kitchener Public Library (kpl-kitch.ca.iiivega.com)</option>
+            <option value="Wpl">Waterloo Public Library (wpl-kitch.ca.iiivega.com)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Library Card Number (no spaces)</span>
+          <input type="text" id="member-card" autocomplete="off" inputmode="numeric" placeholder="e.g. 29123000123456" />
+          <small class="hint" id="member-card-hint">Spaces are stripped automatically and encrypted with AES-256-GCM.</small>
+        </label>
+        <label class="field">
+          <span>Personal Identification Number (PIN)</span>
+          <input type="password" id="member-password" autocomplete="new-password" placeholder="Enter PIN" />
+          <small class="hint" id="member-password-hint">Never displayed back or logged.</small>
+        </label>
+        <label class="checkbox-field">
+          <input type="checkbox" id="member-autorenew" />
+          <span>Auto-renew eligible almost-due items during sync (skips holds &amp; past due)</span>
+        </label>
+        <p id="member-form-error" class="form-error hidden"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="cancel-member-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="save-member-btn">Save &amp; Sync</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Read / Used & 5-Star Rating Feedback -->
+  <div id="feedback-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="feedback-modal-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="feedback-modal-title">Reading &amp; Rating</h2>
+        <button class="icon-btn" id="close-feedback-modal" type="button" aria-label="Close">✕</button>
+      </div>
+      <div id="feedback-item-summary" class="feedback-summary"></div>
+      <form id="feedback-form">
+        <input type="hidden" id="feedback-checkout-id" />
+
+        <div class="field">
+          <span>Was it read / used?</span>
+          <div class="segmented" id="read-segmented">
+            <button type="button" class="seg-btn" data-value="true">Yes</button>
+            <button type="button" class="seg-btn" data-value="false">No</button>
+            <button type="button" class="seg-btn" data-value="null">Not yet</button>
+          </div>
+        </div>
+
+        <div class="field" id="rating-field">
+          <span>Rating (1–5 stars, or N/A if not read/used)</span>
+          <div class="stars-row" id="stars-row" role="radiogroup" aria-label="Star rating">
+            <button type="button" class="star-btn" data-rating="1" aria-label="1 star">★</button>
+            <button type="button" class="star-btn" data-rating="2" aria-label="2 stars">★</button>
+            <button type="button" class="star-btn" data-rating="3" aria-label="3 stars">★</button>
+            <button type="button" class="star-btn" data-rating="4" aria-label="4 stars">★</button>
+            <button type="button" class="star-btn" data-rating="5" aria-label="5 stars">★</button>
+            <span id="rating-readout" class="rating-readout">N/A</span>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Family Notes (optional)</span>
+          <textarea id="feedback-notes" rows="3" maxlength="500" placeholder="Loved the ending, great for road trips, etc."></textarea>
+        </label>
+
+        <p id="feedback-form-error" class="form-error hidden"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="cancel-feedback-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Feedback</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="{{BASE_PATH}}/app.js"></script>
+</body>
+</html>

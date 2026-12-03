@@ -1,0 +1,5 @@
+{
+  "project": "src/BookLook.Infrastructure/BookLook.Infrastructure.csproj",
+  "startupProject": "src/BookLook.Web/BookLook.Web.csproj",
+  "context": "BookLookDbContext"
+}

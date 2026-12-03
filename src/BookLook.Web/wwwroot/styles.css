@@ -703,6 +703,32 @@ html, body {
   font-size: 0.86rem;
 }
 
+/* Footer & Source Link */
+.source-link {
+  margin: 16px 0 0;
+  font-size: 0.86rem;
+}
+
+.app-footer {
+  margin-top: 28px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  text-align: center;
+  font-size: 0.84rem;
+}
+
+.source-link a,
+.app-footer a {
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.source-link a:hover,
+.app-footer a:hover {
+  text-decoration: underline;
+}
+
 /* Toast */
 .toast {
   position: fixed;

@@ -338,7 +338,9 @@ async function loadCatalog() {
         </div>
         <div class="badges-row">
           <span class="badge badge-media">${escapeHtml(c.mediaType)}</span>
-          <span class="badge badge-member">Borrowed ${c.totalCheckouts}×</span>
+          ${c.totalCheckouts > 0
+            ? `<span class="badge badge-member">Borrowed ${c.totalCheckouts}×</span>`
+            : `<span class="badge badge-hold">On Hold</span>`}
           ${c.isCurrentlyCheckedOut ? `<span class="badge badge-on_time">Currently Out</span>` : ""}
           ${c.averageRating ? `<span class="badge badge-rating">★ ${c.averageRating}/5</span>` : ""}
         </div>

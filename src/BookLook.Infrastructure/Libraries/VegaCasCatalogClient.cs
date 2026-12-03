@@ -577,8 +577,12 @@ public sealed class VegaCasCatalogClient(
                 ?? LibraryParsingHelpers.GetIntProperty(meta, "publicationYear", "year");
             var coverUrl = LibraryParsingHelpers.GetStringProperty(entry, "coverImageUrl", "coverUrl", "jacketUrl", "imageUrl")
                 ?? LibraryParsingHelpers.GetStringProperty(meta, "coverImageUrl", "coverUrl", "jacketUrl");
+            var resourceId = GetFlexibleId(meta, "id") ?? catalogId;
+            var entityType = LibraryParsingHelpers.GetStringProperty(meta, "type", "entityType")
+                ?? LibraryParsingHelpers.GetStringProperty(entry, "entityType")
+                ?? "FormatGroup";
             var catalogUrl = LibraryParsingHelpers.GetStringProperty(entry, "catalogUrl", "recordUrl")
-                ?? $"{baseUrl}/search/card?id={Uri.EscapeDataString(catalogId)}";
+                ?? $"{baseUrl}/search/card?id={Uri.EscapeDataString(resourceId)}&entityType={Uri.EscapeDataString(entityType)}";
 
             var checkedOutOn = LibraryParsingHelpers.TryParseLibraryDate(
                 LibraryParsingHelpers.GetStringProperty(entry, "checkOutDate", "checkedOutDate", "checkoutDate", "outDate", "dateCheckedOut"));
@@ -674,6 +678,11 @@ public sealed class VegaCasCatalogClient(
 
             var status = isFrozen ? HoldStatus.Suspended : ParseHoldStatus(statusRaw, isReady);
 
+            var holdResourceId = GetFlexibleId(meta, "id") ?? catalogId;
+            var holdEntityType = LibraryParsingHelpers.GetStringProperty(meta, "type", "entityType")
+                ?? LibraryParsingHelpers.GetStringProperty(entry, "entityType")
+                ?? "FormatGroup";
+
             results.Add(new RemoteHoldItem(
                 ExternalHoldId: holdId,
                 ExternalCatalogId: catalogId,
@@ -683,7 +692,7 @@ public sealed class VegaCasCatalogClient(
                 CoverImageUrl: LibraryParsingHelpers.GetStringProperty(entry, "coverImageUrl", "coverUrl")
                     ?? LibraryParsingHelpers.GetStringProperty(meta, "coverImageUrl", "coverUrl"),
                 CatalogUrl: LibraryParsingHelpers.GetStringProperty(entry, "catalogUrl", "recordUrl")
-                    ?? $"{baseUrl}/search/card?id={Uri.EscapeDataString(catalogId)}",
+                    ?? $"{baseUrl}/search/card?id={Uri.EscapeDataString(holdResourceId)}&entityType={Uri.EscapeDataString(holdEntityType)}",
                 Status: status,
                 StatusText: statusRaw,
                 PickupLocation: pickupLocation,

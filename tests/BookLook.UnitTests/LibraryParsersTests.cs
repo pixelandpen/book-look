@@ -106,6 +106,7 @@ public sealed class LibraryParsersTests
             "recordId": "bib-777",
             "resource": {
               "id": "res-777",
+              "type": "FormatGroup",
               "title": "Half Baked Harvest Quick & Cozy",
               "materialType": "Book"
             },
@@ -126,6 +127,7 @@ public sealed class LibraryParsersTests
         Assert.Equal(1, item.RenewalCount);
         Assert.Null(item.MaxRenewals);
         Assert.True(item.IsRenewable);
+        Assert.Equal("https://kpl-kitch.ca.iiivega.com/search/card?id=res-777&entityType=FormatGroup", item.CatalogUrl);
     }
 
     [Fact]

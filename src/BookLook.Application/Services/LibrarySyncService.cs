@@ -345,6 +345,7 @@ public sealed class LibrarySyncService(
                 }
                 else
                 {
+                    holdCatalogItem.CatalogUrl = remoteHold.CatalogUrl ?? holdCatalogItem.CatalogUrl;
                     holdCatalogItem.LastSeenAt = now;
                 }
 

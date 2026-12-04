@@ -345,6 +345,8 @@ public sealed class LibrarySyncService(
                 }
                 else
                 {
+                    holdCatalogItem.Author = remoteHold.Author ?? holdCatalogItem.Author;
+                    holdCatalogItem.CoverImageUrl = remoteHold.CoverImageUrl ?? holdCatalogItem.CoverImageUrl;
                     holdCatalogItem.CatalogUrl = remoteHold.CatalogUrl ?? holdCatalogItem.CatalogUrl;
                     holdCatalogItem.LastSeenAt = now;
                 }

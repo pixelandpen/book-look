@@ -1,9 +1,11 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AngleSharp;
 using AngleSharp.Html.Dom;
 using BookLook.Application.Abstractions;
@@ -114,7 +116,14 @@ public sealed class VegaCasCatalogClient(
                 }
             }
 
-            return new LibraryCheckoutsFetched(checkouts, timeProvider.GetUtcNow(), holds, profile);
+            // 4. Enrich checkouts & holds with Author, ISBN, CallNumber, Publisher, Year, and Cover from Vega FormatGroup API
+            var (enrichedCheckouts, enrichedHolds) = await EnrichWithCatalogMetadataAsync(
+                apiHttp,
+                checkouts,
+                holds,
+                cancellationToken);
+
+            return new LibraryCheckoutsFetched(enrichedCheckouts, timeProvider.GetUtcNow(), enrichedHolds, profile);
         }
         catch (HttpRequestException ex)
         {
@@ -561,7 +570,13 @@ public sealed class VegaCasCatalogClient(
                 ?? checkoutId;
 
             var author = LibraryParsingHelpers.GetStringProperty(entry, "author", "primaryAuthor", "creator")
-                ?? LibraryParsingHelpers.GetStringProperty(meta, "author", "primaryAuthor", "creator");
+                ?? GetNestedString(entry, "primaryAgent", "label", "name")
+                ?? LibraryParsingHelpers.GetStringProperty(meta, "author", "primaryAuthor", "creator")
+                ?? GetNestedString(meta, "primaryAgent", "label", "name");
+            if (author is not null)
+            {
+                author = CleanAuthorLabel(author);
+            }
 
             var format = LibraryParsingHelpers.GetStringProperty(entry, "format", "materialType", "mediaType", "materialTypeName")
                 ?? GetNestedString(entry, "materialType", "name", "displayName", "label")
@@ -658,7 +673,13 @@ public sealed class VegaCasCatalogClient(
                 ?? GetFlexibleId(meta, "bibId", "id", "recordId", "workId")
                 ?? holdId;
             var author = LibraryParsingHelpers.GetStringProperty(entry, "author", "primaryAuthor", "creator")
-                ?? LibraryParsingHelpers.GetStringProperty(meta, "author", "primaryAuthor", "creator");
+                ?? GetNestedString(entry, "primaryAgent", "label", "name")
+                ?? LibraryParsingHelpers.GetStringProperty(meta, "author", "primaryAuthor", "creator")
+                ?? GetNestedString(meta, "primaryAgent", "label", "name");
+            if (author is not null)
+            {
+                author = CleanAuthorLabel(author);
+            }
             var format = LibraryParsingHelpers.GetStringProperty(entry, "format", "materialType", "mediaType")
                 ?? GetNestedString(entry, "materialType", "name", "displayName")
                 ?? LibraryParsingHelpers.GetStringProperty(meta, "format", "materialType");
@@ -722,6 +743,266 @@ public sealed class VegaCasCatalogClient(
             ?? TryExtractDecimal(root, "finesBalance", "fines", "moneyOwed", "totalFines", "balance");
 
         return new RemoteAccountProfile(homeLibrary, expiresOn, fines);
+    }
+
+    public sealed record FormatGroupMetadata(
+        string? Author,
+        string? Isbn,
+        string? CallNumber,
+        string? Publisher,
+        int? PublicationYear,
+        string? CoverImageUrl,
+        MediaType? MediaType);
+
+    private async Task<(IReadOnlyList<RemoteCheckoutItem> Checkouts, IReadOnlyList<RemoteHoldItem>? Holds)>
+        EnrichWithCatalogMetadataAsync(
+            HttpClient apiHttp,
+            IReadOnlyList<RemoteCheckoutItem> checkouts,
+            IReadOnlyList<RemoteHoldItem>? holds,
+            CancellationToken cancellationToken)
+    {
+        HashSet<string> resourceIdsToFetch = [with(StringComparer.OrdinalIgnoreCase)];
+
+        foreach (var item in checkouts)
+        {
+            if ((string.IsNullOrWhiteSpace(item.Author) || string.IsNullOrWhiteSpace(item.Isbn)) &&
+                TryExtractFormatGroupId(item.CatalogUrl) is { } id)
+            {
+                resourceIdsToFetch.Add(id);
+            }
+        }
+
+        if (holds is not null)
+        {
+            foreach (var hold in holds)
+            {
+                if (string.IsNullOrWhiteSpace(hold.Author) &&
+                    TryExtractFormatGroupId(hold.CatalogUrl) is { } id)
+                {
+                    resourceIdsToFetch.Add(id);
+                }
+            }
+        }
+
+        if (resourceIdsToFetch.Count == 0)
+        {
+            return (checkouts, holds);
+        }
+
+        var metadataById = new ConcurrentDictionary<string, FormatGroupMetadata>(StringComparer.OrdinalIgnoreCase);
+        using var gate = new SemaphoreSlim(6);
+
+        var tasks = resourceIdsToFetch.Select(async resourceId =>
+        {
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                using var req = CreateVegaRequest(
+                    HttpMethod.Get,
+                    $"/api/search-result/search/format-groups/{Uri.EscapeDataString(resourceId)}",
+                    "2");
+                using var resp = await apiHttp.SendAsync(req, cancellationToken);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    return;
+                }
+
+                var json = await resp.Content.ReadAsStringAsync(cancellationToken);
+                var parsed = ParseFormatGroupMetadataJson(json);
+                if (parsed is not null)
+                {
+                    metadataById[resourceId] = parsed;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogDebug(ex, "FormatGroup metadata lookup skipped for {ResourceId}.", resourceId);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        });
+
+        await Task.WhenAll(tasks);
+
+        if (metadataById.IsEmpty)
+        {
+            return (checkouts, holds);
+        }
+
+        List<RemoteCheckoutItem> enrichedCheckouts = [with(capacity: checkouts.Count)];
+        foreach (var item in checkouts)
+        {
+            if (TryExtractFormatGroupId(item.CatalogUrl) is { } id &&
+                metadataById.TryGetValue(id, out var meta))
+            {
+                enrichedCheckouts.Add(item with
+                {
+                    Author = item.Author ?? meta.Author,
+                    Isbn = item.Isbn ?? meta.Isbn,
+                    CallNumber = item.CallNumber ?? meta.CallNumber,
+                    Publisher = item.Publisher ?? meta.Publisher,
+                    PublicationYear = item.PublicationYear ?? meta.PublicationYear,
+                    CoverImageUrl = item.CoverImageUrl ?? meta.CoverImageUrl,
+                    MediaType = item.MediaType == MediaType.Other && meta.MediaType is { } mt ? mt : item.MediaType
+                });
+            }
+            else
+            {
+                enrichedCheckouts.Add(item);
+            }
+        }
+
+        IReadOnlyList<RemoteHoldItem>? enrichedHolds = holds;
+        if (holds is not null)
+        {
+            List<RemoteHoldItem> updatedHolds = [with(capacity: holds.Count)];
+            foreach (var hold in holds)
+            {
+                if (TryExtractFormatGroupId(hold.CatalogUrl) is { } id &&
+                    metadataById.TryGetValue(id, out var meta))
+                {
+                    updatedHolds.Add(hold with
+                    {
+                        Author = hold.Author ?? meta.Author,
+                        CoverImageUrl = hold.CoverImageUrl ?? meta.CoverImageUrl
+                    });
+                }
+                else
+                {
+                    updatedHolds.Add(hold);
+                }
+            }
+
+            enrichedHolds = updatedHolds;
+        }
+
+        return (enrichedCheckouts, enrichedHolds);
+    }
+
+    public static FormatGroupMetadata? ParseFormatGroupMetadataJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var rawAuthor = GetNestedString(root, "primaryAgent", "label", "name")
+            ?? LibraryParsingHelpers.GetStringProperty(root, "author", "primaryAuthor");
+        var author = rawAuthor is not null ? CleanAuthorLabel(rawAuthor) : null;
+
+        var coverUrl = GetNestedString(root, "coverUrl", "medium", "small", "large")
+            ?? LibraryParsingHelpers.GetStringProperty(root, "coverUrl", "coverImageUrl");
+
+        string? isbn = null;
+        string? callNumber = null;
+        string? publisher = null;
+        int? publicationYear = TryExtractYear(LibraryParsingHelpers.GetStringProperty(root, "publicationDate", "year"));
+        MediaType? mediaType = null;
+
+        if (root.TryGetProperty("materialTabs", out var tabs) && tabs.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var tab in tabs.EnumerateArray())
+            {
+                if (mediaType is null)
+                {
+                    var tabName = LibraryParsingHelpers.GetStringProperty(tab, "name", "translationKey");
+                    if (!string.IsNullOrWhiteSpace(tabName))
+                    {
+                        mediaType = LibraryParsingHelpers.InferMediaType(tabName);
+                    }
+                }
+
+                if (isbn is null &&
+                    tab.TryGetProperty("identifiedBy", out var idBy) &&
+                    idBy.ValueKind == JsonValueKind.Object &&
+                    idBy.TryGetProperty("isbn", out var isbns) &&
+                    isbns.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var entry in isbns.EnumerateArray())
+                    {
+                        if (entry.ValueKind != JsonValueKind.String)
+                        {
+                            continue;
+                        }
+
+                        var candidate = entry.GetString()?.Trim();
+                        if (string.IsNullOrWhiteSpace(candidate))
+                        {
+                            continue;
+                        }
+
+                        // Prefer 13-digit ISBN if present, otherwise keep the first ISBN
+                        if (candidate.Length == 13)
+                        {
+                            isbn = candidate;
+                            break;
+                        }
+
+                        isbn ??= candidate;
+                    }
+                }
+
+                if (tab.TryGetProperty("editions", out var editions) && editions.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var edition in editions.EnumerateArray())
+                    {
+                        callNumber ??= LibraryParsingHelpers.GetStringProperty(edition, "callNumber");
+                        publisher ??= LibraryParsingHelpers.GetStringProperty(edition, "publisher");
+                        publicationYear ??= TryExtractYear(LibraryParsingHelpers.GetStringProperty(edition, "publicationDate"));
+                        coverUrl ??= GetNestedString(edition, "coverUrl", "medium", "small", "large");
+                    }
+                }
+            }
+        }
+
+        return new FormatGroupMetadata(author, isbn, callNumber, publisher, publicationYear, coverUrl, mediaType);
+    }
+
+    private static string? TryExtractFormatGroupId(string? catalogUrl)
+    {
+        if (string.IsNullOrWhiteSpace(catalogUrl) || !Uri.TryCreate(catalogUrl, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        var entityType = ExtractQueryOrFragmentParam(uri, "entityType");
+        if (!string.IsNullOrWhiteSpace(entityType) &&
+            !string.Equals(entityType, "FormatGroup", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var id = ExtractQueryOrFragmentParam(uri, "id");
+        return !string.IsNullOrWhiteSpace(id) && Guid.TryParse(id, out _) ? id : null;
+    }
+
+    private static string CleanAuthorLabel(string raw)
+    {
+        // Strip MARC authority birth/death year suffixes such as ", 1952-2001" or ", 1975-"
+        var cleaned = Regex.Replace(raw.Trim(), @",\s*\d{4}\s*-\s*\d{0,4}\.?$", string.Empty);
+        return cleaned.Trim().TrimEnd(',', '.');
+    }
+
+    private static int? TryExtractYear(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var match = Regex.Match(raw, @"\b(1[89]\d{2}|20\d{2})\b");
+        return match.Success && int.TryParse(match.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var year)
+            ? year
+            : null;
     }
 
     public static decimal? ParseVegaFinesTotalJson(string json)

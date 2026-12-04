@@ -131,6 +131,52 @@ public sealed class LibraryParsersTests
     }
 
     [Fact]
+    public void ParseFormatGroupMetadataJson_ExtractsAuthorIsbnCallNumberPublisherAndYear()
+    {
+        const string json = """
+        {
+          "id": "2735c529-f419-5e75-b228-0d20ad8532c1",
+          "entityType": "FormatGroup",
+          "title": "So long, and thanks for all the fish",
+          "publicationDate": "2006-2016",
+          "primaryAgent": {
+            "id": "a40b2529-f96c-11eb-9127-ff7a944de92d",
+            "label": "Adams, Douglas, 1952-2001"
+          },
+          "coverUrl": {
+            "medium": "https://secure.syndetics.com/index.aspx?isbn=1509808353/mc.gif"
+          },
+          "materialTabs": [
+            {
+              "name": "Book",
+              "identifiedBy": {
+                "isbn": ["1509808353", "9781509808359"]
+              },
+              "editions": [
+                {
+                  "callNumber": "FIC Adams",
+                  "publisher": "London : Pan Books, 2016",
+                  "publicationDate": "2016"
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
+        var meta = VegaCasCatalogClient.ParseFormatGroupMetadataJson(json);
+
+        Assert.NotNull(meta);
+        Assert.Equal("Adams, Douglas", meta.Author);
+        Assert.Equal("9781509808359", meta.Isbn);
+        Assert.Equal("FIC Adams", meta.CallNumber);
+        Assert.Equal("London : Pan Books, 2016", meta.Publisher);
+        Assert.Equal(2006, meta.PublicationYear);
+        Assert.Equal("https://secure.syndetics.com/index.aspx?isbn=1509808353/mc.gif", meta.CoverImageUrl);
+        Assert.Equal(MediaType.Book, meta.MediaType);
+    }
+
+    [Fact]
     public void ParseVegaHoldsAndProfileJson_ExtractsReadyForPickupAndAccountSummary()
     {
         const string holdsJson = """

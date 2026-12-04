@@ -11,11 +11,16 @@ public static class CheckoutEndpoints
     {
         apiGroup.MapGet("/dashboard", async (
             CheckoutService service,
+            HttpContext httpContext,
             bool? refresh,
             CancellationToken ct) =>
-            TypedResults.Ok(await service.GetDashboardAsync(refresh ?? false, ct)))
-            .WithTags("Dashboard")
-            .WithName("GetDashboard");
+        {
+            var (dashboard, fromCache) = await service.GetDashboardWithCacheStatusAsync(refresh ?? false, ct);
+            httpContext.Response.Headers["X-Cache"] = fromCache ? "HIT" : "MISS";
+            return TypedResults.Ok(dashboard);
+        })
+        .WithTags("Dashboard")
+        .WithName("GetDashboard");
 
         var checkouts = apiGroup.MapGroup("/checkouts").WithTags("Checkouts");
 

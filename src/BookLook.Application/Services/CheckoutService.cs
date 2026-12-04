@@ -16,7 +16,7 @@ public sealed class CheckoutService(
     TimeProvider timeProvider,
     IOptions<BookLookOptions> options)
 {
-    public async Task<DashboardResponse> GetDashboardAsync(
+    public async Task<(DashboardResponse Dashboard, bool FromCache)> GetDashboardWithCacheStatusAsync(
         bool bypassCache = false,
         CancellationToken cancellationToken = default)
     {
@@ -25,9 +25,25 @@ public sealed class CheckoutService(
             var cached = await dashboardCache.GetDashboardAsync(cancellationToken);
             if (cached is not null)
             {
-                return cached;
+                return (cached, true);
             }
         }
+
+        var response = await BuildDashboardAsync(cancellationToken);
+        await dashboardCache.SetDashboardAsync(response, cancellationToken);
+        return (response, false);
+    }
+
+    public async Task<DashboardResponse> GetDashboardAsync(
+        bool bypassCache = false,
+        CancellationToken cancellationToken = default)
+    {
+        var (dashboard, _) = await GetDashboardWithCacheStatusAsync(bypassCache, cancellationToken);
+        return dashboard;
+    }
+
+    private async Task<DashboardResponse> BuildDashboardAsync(CancellationToken cancellationToken)
+    {
 
         var now = timeProvider.GetUtcNow();
         var today = DateOnly.FromDateTime(now.UtcDateTime);
@@ -151,7 +167,7 @@ public sealed class CheckoutService(
             .Select(m => CheckoutMapper.ToDto(m, today, threshold))
             .ToList();
 
-        var response = new DashboardResponse(
+        return new DashboardResponse(
             GeneratedAt: now,
             ReferenceDate: today,
             AlmostDueThresholdDays: threshold,
@@ -164,9 +180,6 @@ public sealed class CheckoutService(
             AlmostDueItems: almostDueItems,
             OnTimeItems: onTimeItems,
             RecentReturns: recentReturns);
-
-        await dashboardCache.SetDashboardAsync(response, cancellationToken);
-        return response;
     }
 
     public async Task<IReadOnlyList<CheckoutItemDto>> GetCheckoutsAsync(

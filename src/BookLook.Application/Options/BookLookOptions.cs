@@ -26,5 +26,8 @@ public sealed class BookLookOptions
 
     public string CasLoginUrl { get; set; } = "https://books.kpl.org/iii/cas/login";
 
-    public int DashboardCacheSeconds { get; set; } = 120;
+    /// <summary>
+    /// Redis TTL for the date-scoped dashboard cache (default 24 hours; invalidated immediately on sync/mutations).
+    /// </summary>
+    public int DashboardCacheSeconds { get; set; } = 86_400;
 }

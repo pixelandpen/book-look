@@ -13,18 +13,23 @@ namespace BookLook.Infrastructure.Caching;
 /// </summary>
 public sealed class RedisDashboardCache(
     IDistributedCache cache,
+    TimeProvider timeProvider,
     IOptions<BookLookOptions> options,
     ILogger<RedisDashboardCache> logger) : IDashboardCache
 {
-    private const string CacheKey = "booklook:dashboard:v1";
-
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
+
+    private string CurrentCacheKey()
+    {
+        var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
+        return $"dashboard:v1:{today:yyyy-MM-dd}";
+    }
 
     public async Task<DashboardResponse?> GetDashboardAsync(CancellationToken cancellationToken = default)
     {
         try
         {
-            var json = await cache.GetStringAsync(CacheKey, cancellationToken);
+            var json = await cache.GetStringAsync(CurrentCacheKey(), cancellationToken);
             if (string.IsNullOrWhiteSpace(json))
             {
                 return null;
@@ -43,10 +48,10 @@ public sealed class RedisDashboardCache(
     {
         try
         {
-            var ttlSeconds = Math.Max(5, options.Value.DashboardCacheSeconds);
+            var ttlSeconds = Math.Max(60, options.Value.DashboardCacheSeconds);
             var json = JsonSerializer.Serialize(dashboard, SerializerOptions);
             await cache.SetStringAsync(
-                CacheKey,
+                $"dashboard:v1:{dashboard.ReferenceDate:yyyy-MM-dd}",
                 json,
                 new DistributedCacheEntryOptions
                 {
@@ -64,7 +69,9 @@ public sealed class RedisDashboardCache(
     {
         try
         {
-            await cache.RemoveAsync(CacheKey, cancellationToken);
+            var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
+            await cache.RemoveAsync($"dashboard:v1:{today:yyyy-MM-dd}", cancellationToken);
+            await cache.RemoveAsync($"dashboard:v1:{today.AddDays(-1):yyyy-MM-dd}", cancellationToken);
         }
         catch (Exception ex)
         {

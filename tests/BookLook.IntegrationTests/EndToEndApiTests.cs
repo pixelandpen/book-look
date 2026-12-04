@@ -103,9 +103,16 @@ public sealed class EndToEndApiTests
         Assert.Equal(2, syncAll.TotalMembers);
         Assert.Equal(2, syncAll.SucceededCount);
 
-        // 6. Verify Dashboard shows KPL + WPL checkouts, holds ready for pickup, and account portal URLs
-        var dashboard = await client.GetFromJsonAsync<DashboardResponse>("/api/dashboard", JsonOptions);
+        // 6. Verify Dashboard shows KPL + WPL checkouts, holds ready for pickup, account portal URLs, and X-Cache MISS -> HIT
+        var dashResp1 = await client.GetAsync("/api/dashboard");
+        Assert.Equal(HttpStatusCode.OK, dashResp1.StatusCode);
+        Assert.Equal("MISS", dashResp1.Headers.GetValues("X-Cache").Single());
+        var dashboard = await dashResp1.Content.ReadFromJsonAsync<DashboardResponse>(JsonOptions);
         Assert.NotNull(dashboard);
+
+        var dashResp2 = await client.GetAsync("/api/dashboard");
+        Assert.Equal(HttpStatusCode.OK, dashResp2.StatusCode);
+        Assert.Equal("HIT", dashResp2.Headers.GetValues("X-Cache").Single());
         Assert.Equal(7, dashboard.Stats.ActiveCheckouts); // 4 KPL + 3 WPL demo items
         Assert.Equal(1, dashboard.Stats.OverdueCount);
         Assert.Equal(4, dashboard.Stats.AlmostDueCount);

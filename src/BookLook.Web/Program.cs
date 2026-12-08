@@ -1,13 +1,17 @@
 using System.IO.Compression;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
 using BookLook.Application;
+using BookLook.Application.Abstractions;
 using BookLook.Application.Options;
 using BookLook.Application.Services;
+using BookLook.Domain.Enums;
 using BookLook.Infrastructure;
 using BookLook.Infrastructure.Persistence;
 using BookLook.Web.Endpoints;
-using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
@@ -26,12 +30,6 @@ builder.Services.Configure<BookLookOptions>(options =>
         options.PathBase = envPathBase;
     }
 
-    if (Environment.GetEnvironmentVariable("BOOKLOOK_HOUSEHOLD_PASSPHRASE") is { } envPassphrase &&
-        !string.IsNullOrEmpty(envPassphrase))
-    {
-        options.HouseholdPassphrase = envPassphrase;
-    }
-
     if (bool.TryParse(Environment.GetEnvironmentVariable("BOOKLOOK_USE_DEMO_PROVIDERS"), out var useDemo))
     {
         options.UseDemoProviders = useDemo;
@@ -45,6 +43,11 @@ builder.Services.Configure<BookLookOptions>(options =>
     if (int.TryParse(Environment.GetEnvironmentVariable("BOOKLOOK_SYNC_INTERVAL_MINUTES"), out var syncMinutes))
     {
         options.SyncIntervalMinutes = syncMinutes;
+    }
+
+    if (bool.TryParse(Environment.GetEnvironmentVariable("BOOKLOOK_REQUIRE_EMAIL_VERIFICATION"), out var requireEmail))
+    {
+        options.RequireEmailVerification = requireEmail;
     }
 });
 
@@ -73,7 +76,7 @@ builder.Services.Configure<ZstandardCompressionProviderOptions>(zstd =>
 
 // Native ASP.NET Core 11 OpenTelemetry tracing (no legacy AspNetCore instrumentation package needed)
 var otlpEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
-var otel = builder.Services.AddOpenTelemetry()
+builder.Services.AddOpenTelemetry()
     .WithTracing(tracing =>
     {
         tracing
@@ -86,9 +89,7 @@ var otel = builder.Services.AddOpenTelemetry()
         }
     });
 
-// Reverse proxy support for https://globalaudience.ca/book-look behind Apache/Nginx/Caddy
-// Note: XForwardedPrefix is intentionally omitted because BOOKLOOK_PATH_BASE handles the prefix via UsePathBase
-// and proxies that forward /book-look/ in the request path would otherwise double PathBase to /book-look/book-look.
+// Reverse proxy support for subdirectory hosting behind Apache/Nginx/Caddy
 builder.Services.Configure<ForwardedHeadersOptions>(forwarded =>
 {
     forwarded.ForwardedHeaders =
@@ -99,21 +100,74 @@ builder.Services.Configure<ForwardedHeadersOptions>(forwarded =>
     forwarded.KnownProxies.Clear();
 });
 
-// Cookie authentication for optional household passphrase protection
-builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-    .AddCookie(cookie =>
+// Rate limiting to mitigate brute-force login, registration spam, and MFA guessing
+var authRateLimitPerMinute = builder.Environment.IsEnvironment("Testing") ? 1_000 : 25;
+builder.Services.AddRateLimiter(limiter =>
+{
+    limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    limiter.AddPolicy("auth-strict", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = authRateLimitPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+});
+
+var secureCookiePolicy = builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing")
+    ? CookieSecurePolicy.SameAsRequest
+    : CookieSecurePolicy.Always;
+
+// Multi-tenant Cookie Authentication with Security Stamp validation + isolated short-lived MFA challenge cookie
+builder.Services.AddAuthentication(AuthSchemes.Session)
+    .AddCookie(AuthSchemes.Session, cookie =>
     {
         cookie.Cookie.Name = "booklook.session";
         cookie.Cookie.HttpOnly = true;
         cookie.Cookie.SameSite = SameSiteMode.Lax;
-        cookie.Cookie.SecurePolicy = builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing")
-            ? CookieSecurePolicy.SameAsRequest
-            : CookieSecurePolicy.Always;
+        cookie.Cookie.SecurePolicy = secureCookiePolicy;
+        cookie.SlidingExpiration = true;
+        cookie.ExpireTimeSpan = TimeSpan.FromDays(14);
         cookie.Events.OnRedirectToLogin = ctx =>
         {
             ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return Task.CompletedTask;
         };
+        cookie.Events.OnRedirectToAccessDenied = ctx =>
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return Task.CompletedTask;
+        };
+        cookie.Events.OnValidatePrincipal = async ctx =>
+        {
+            if (ctx.Principal is null ||
+                !AuthEndpoints.TryReadSessionClaims(ctx.Principal, out var userId, out var securityStamp))
+            {
+                ctx.RejectPrincipal();
+                await ctx.HttpContext.SignOutAsync(AuthSchemes.Session);
+                return;
+            }
+
+            var authService = ctx.HttpContext.RequestServices.GetRequiredService<AuthService>();
+            var valid = await authService.ValidateSessionAsync(userId, securityStamp, ctx.HttpContext.RequestAborted);
+            if (valid is null)
+            {
+                ctx.RejectPrincipal();
+                await ctx.HttpContext.SignOutAsync(AuthSchemes.Session);
+            }
+        };
+    })
+    .AddCookie(AuthSchemes.MfaPending, cookie =>
+    {
+        cookie.Cookie.Name = "booklook.mfa";
+        cookie.Cookie.HttpOnly = true;
+        cookie.Cookie.SameSite = SameSiteMode.Strict;
+        cookie.Cookie.SecurePolicy = secureCookiePolicy;
+        cookie.SlidingExpiration = false;
+        cookie.ExpireTimeSpan = TimeSpan.FromMinutes(5);
     });
 
 builder.Services.AddAuthorization();
@@ -156,17 +210,81 @@ if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"
     app.UseHsts();
 }
 
-// Security headers (CSP, frame protection, content-type sniffing protection)
+// Security headers (CSP, frame protection, content-type sniffing protection, no-store on personal API responses)
 app.Use(async (context, next) =>
 {
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
     context.Response.Headers["X-Frame-Options"] = "DENY";
     context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    context.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+    context.Response.Headers["Content-Security-Policy"] =
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+    if (context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
+    {
+        context.Response.Headers.CacheControl = "no-store";
+    }
+
+    await next();
+});
+
+// Cross-site request forgery (CSRF) guard for cookie-authenticated API mutations
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) &&
+        !HttpMethods.IsGet(context.Request.Method) &&
+        !HttpMethods.IsHead(context.Request.Method) &&
+        !HttpMethods.IsOptions(context.Request.Method))
+    {
+        var secFetchSite = context.Request.Headers["Sec-Fetch-Site"].ToString();
+        if (string.Equals(secFetchSite, "cross-site", StringComparison.OrdinalIgnoreCase))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsJsonAsync(new { error = "Cross-site state-changing requests are forbidden." });
+            return;
+        }
+
+        var origin = context.Request.Headers.Origin.ToString();
+        if (!string.IsNullOrWhiteSpace(origin) &&
+            Uri.TryCreate(origin, UriKind.Absolute, out var originUri) &&
+            !string.Equals(originUri.Authority, context.Request.Host.Value, StringComparison.OrdinalIgnoreCase))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsJsonAsync(new { error = "Cross-origin state-changing requests are forbidden." });
+            return;
+        }
+    }
+
     await next();
 });
 
 app.UseStaticFiles();
+app.UseRateLimiter();
 app.UseAuthentication();
+
+// Populate scoped multi-tenant context from the validated session principal so EF Core Global Query Filters
+// and Application services always execute inside the authenticated family's boundary.
+app.Use(async (context, next) =>
+{
+    if (context.User.Identity?.IsAuthenticated == true)
+    {
+        var familyRaw = context.User.FindFirstValue(AuthClaimTypes.FamilyId);
+        var userRaw = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var email = context.User.FindFirstValue(ClaimTypes.Email) ?? string.Empty;
+        var roleRaw = context.User.FindFirstValue(ClaimTypes.Role);
+
+        if (Guid.TryParse(familyRaw, out var familyId) &&
+            Guid.TryParse(userRaw, out var userId) &&
+            Enum.TryParse<FamilyRole>(roleRaw, ignoreCase: true, out var role))
+        {
+            var tenantContext = context.RequestServices.GetRequiredService<TenantContext>();
+            tenantContext.SetUser(familyId, userId, email, role);
+        }
+    }
+
+    await next();
+});
+
 app.UseAuthorization();
 
 // ASP.NET Core 11 [ShortCircuit] liveness probe (skips middleware pipeline after routing)
@@ -187,26 +305,12 @@ app.MapGet("/health/ready", async (BookLookDbContext db, CancellationToken ct) =
 // OpenAPI 3.2 document
 app.MapOpenApi("/openapi/{documentName}.json").AllowAnonymous();
 
-// Auth endpoints
+// Authentication & MFA endpoints
 app.MapAuthEndpoints();
 
-// Protected API endpoints (enforces household passphrase cookie whenever configured)
-var apiGroup = app.MapGroup("/api");
-apiGroup.AddEndpointFilter(async (context, next) =>
-{
-    var options = context.HttpContext.RequestServices.GetRequiredService<IOptions<BookLookOptions>>().Value;
-    if (!string.IsNullOrWhiteSpace(options.HouseholdPassphrase) &&
-        !(context.HttpContext.User.Identity?.IsAuthenticated ?? false))
-    {
-        return Results.Problem(
-            title: "Authentication required",
-            detail: "Please sign in with your household passphrase.",
-            statusCode: StatusCodes.Status401Unauthorized);
-    }
-
-    return await next(context);
-});
-
+// Strictly authenticated multi-tenant API endpoints (every call requires a valid booklook.session cookie)
+var apiGroup = app.MapGroup("/api").RequireAuthorization();
+apiGroup.MapAccountEndpoints();
 apiGroup.MapMemberEndpoints();
 apiGroup.MapLibraryDataEndpoints();
 
@@ -220,7 +324,7 @@ app.MapGet("/manifest.webmanifest", (HttpContext httpContext) =>
     {
       "name": "Book Look — Family Library Tracker",
       "short_name": "Book Look",
-      "description": "Track checkouts, due dates, holds, renewals, and ratings for Kitchener & Waterloo Public Libraries.",
+      "description": "Multi-family library checkout, hold, renewal, and reading tracker for Kitchener & Waterloo Public Libraries.",
       "start_url": "{{startUrl}}",
       "scope": "{{startUrl}}",
       "display": "standalone",
@@ -258,7 +362,7 @@ app.MapGet("/sw.js", (HttpContext httpContext) =>
     var shellUrl = string.IsNullOrEmpty(basePath) ? "/" : $"{basePath}/";
 
     var sw = $$"""
-    const CACHE_NAME = 'booklook-shell-v1';
+    const CACHE_NAME = 'booklook-shell-v2';
     const BASE_PATH = '{{basePath}}';
     const SHELL_ASSETS = [
       '{{shellUrl}}',

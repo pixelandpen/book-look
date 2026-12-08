@@ -5,6 +5,16 @@ namespace BookLook.Application.Abstractions;
 
 public interface IBookLookDbContext
 {
+    DbSet<Family> Families { get; }
+
+    DbSet<AppUser> Users { get; }
+
+    DbSet<MfaRecoveryCode> MfaRecoveryCodes { get; }
+
+    DbSet<FamilyInvitation> FamilyInvitations { get; }
+
+    DbSet<SecurityAuditEvent> SecurityAuditEvents { get; }
+
     DbSet<HouseholdMember> HouseholdMembers { get; }
 
     DbSet<CatalogItem> CatalogItems { get; }

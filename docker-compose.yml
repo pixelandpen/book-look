@@ -45,13 +45,13 @@ services:
       ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=${POSTGRES_DB:-booklook};Username=${POSTGRES_USER:-booklook};Password=${POSTGRES_PASSWORD}
       ConnectionStrings__Redis: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
       BOOKLOOK_ENCRYPTION_KEY: ${BOOKLOOK_ENCRYPTION_KEY:?Set BOOKLOOK_ENCRYPTION_KEY in .env}
-      BOOKLOOK_HOUSEHOLD_PASSPHRASE: ${BOOKLOOK_HOUSEHOLD_PASSPHRASE:?Set BOOKLOOK_HOUSEHOLD_PASSPHRASE in .env}
       BOOKLOOK_PATH_BASE: ${BOOKLOOK_PATH_BASE:-/book-look}
       BOOKLOOK_USE_DEMO_PROVIDERS: ${BOOKLOOK_USE_DEMO_PROVIDERS:-false}
+      BOOKLOOK_REQUIRE_EMAIL_VERIFICATION: ${BOOKLOOK_REQUIRE_EMAIL_VERIFICATION:-false}
       BOOKLOOK_ALMOST_DUE_DAYS: ${BOOKLOOK_ALMOST_DUE_DAYS:-3}
       BOOKLOOK_SYNC_INTERVAL_MINUTES: ${BOOKLOOK_SYNC_INTERVAL_MINUTES:-60}
     volumes:
-      # Persist ASP.NET Core cookie signing keys across container rebuilds so iPhone sessions stay logged in
+      # Persist ASP.NET Core cookie signing keys across container rebuilds so family sessions stay logged in
       - booklook_dataprotection:/home/app/.aspnet/DataProtection-Keys
     ports:
       # Bind only to loopback so Nginx on the host handles TLS termination at https://globalaudience.ca/book-look

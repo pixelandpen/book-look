@@ -10,6 +10,10 @@ public sealed class HouseholdMember
 {
     public Guid Id { get; set; } = Guid.CreateVersion7();
 
+    public Guid FamilyId { get; set; }
+
+    public Family Family { get; set; } = null!;
+
     public required string DisplayName { get; set; }
 
     public LibrarySystem LibrarySystem { get; set; }

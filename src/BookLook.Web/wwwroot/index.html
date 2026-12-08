@@ -22,20 +22,85 @@
   </script>
 </head>
 <body>
-  <!-- Passphrase Gate (shown only when HouseholdPassphrase is configured in production) -->
+  <!-- Multi-Tenant Auth & MFA Gate -->
   <div id="auth-gate" class="auth-gate hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
     <div class="auth-card">
       <div class="brand-mark-lg" aria-hidden="true">BL</div>
       <h1 id="auth-title">Book Look</h1>
-      <p class="muted">Enter your household passphrase to view KPL &amp; WPL checkouts.</p>
-      <form id="auth-form">
+      <p id="auth-subtitle" class="muted">Track your family's Kitchener &amp; Waterloo Public Library checkouts, holds, and ratings securely.</p>
+
+      <!-- Auth Mode Switcher (Sign In vs Create Family Account) -->
+      <div id="auth-mode-tabs" class="segmented" style="margin: 14px 0 18px;">
+        <button type="button" class="seg-btn active" data-auth-mode="login">Sign In</button>
+        <button type="button" class="seg-btn" data-auth-mode="register">Create Family</button>
+      </div>
+
+      <!-- Sign In Form -->
+      <form id="login-form">
         <label class="field">
-          <span>Household Passphrase</span>
-          <input type="password" id="auth-passphrase" autocomplete="current-password" required placeholder="Enter passphrase" />
+          <span>Email Address</span>
+          <input type="email" id="login-email" autocomplete="email" required placeholder="you@example.com" />
         </label>
-        <p id="auth-error" class="form-error hidden"></p>
-        <button type="submit" class="btn btn-primary btn-block">Unlock Book Look</button>
+        <label class="field">
+          <span>Password</span>
+          <input type="password" id="login-password" autocomplete="current-password" required placeholder="Enter password" />
+        </label>
+        <label class="checkbox-field">
+          <input type="checkbox" id="login-remember" checked />
+          <span>Keep me signed in on this device (14 days)</span>
+        </label>
+        <p id="login-error" class="form-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block" id="btn-login-submit">Sign In</button>
       </form>
+
+      <!-- Register / Join Family Form -->
+      <form id="register-form" class="hidden">
+        <div id="invite-banner" class="banner banner-info hidden" style="text-align:left; margin-bottom:12px;">
+          <strong>You've been invited!</strong> Complete your account below to join your family workspace.
+        </div>
+        <label class="field" id="register-family-field">
+          <span>Family Name</span>
+          <input type="text" id="register-family" maxlength="100" placeholder="e.g. The Faulkner Family" />
+        </label>
+        <label class="field">
+          <span>Your Name</span>
+          <input type="text" id="register-name" autocomplete="name" required maxlength="80" placeholder="e.g. Graham" />
+        </label>
+        <label class="field">
+          <span>Email Address</span>
+          <input type="email" id="register-email" autocomplete="email" required maxlength="254" placeholder="you@example.com" />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input type="password" id="register-password" autocomplete="new-password" required minlength="12" maxlength="128" placeholder="At least 12 characters" />
+          <small class="hint">12+ characters with at least 3 of: lowercase, uppercase, numbers, symbols.</small>
+        </label>
+        <label class="field" id="register-invite-field">
+          <span>Family Invite Code (optional)</span>
+          <input type="text" id="register-invite-token" autocomplete="off" maxlength="128" placeholder="Leave blank to start a new family" />
+        </label>
+        <p id="register-error" class="form-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block" id="btn-register-submit">Create Family Account</button>
+      </form>
+
+      <!-- MFA Second-Factor Challenge Form -->
+      <form id="mfa-form" class="hidden">
+        <div class="banner banner-info" style="text-align:left; margin-bottom:14px;">
+          <strong>Two-Factor Verification Required</strong><br />
+          <span id="mfa-challenge-hint" class="muted">Enter the 6-digit code from your authenticator app (Apple Passwords, 1Password, Google Authenticator, etc.).</span>
+        </div>
+        <label class="field">
+          <span id="mfa-code-label">6-Digit Authenticator Code</span>
+          <input type="text" id="mfa-code" autocomplete="one-time-code" inputmode="numeric" required maxlength="16" placeholder="123456" />
+        </label>
+        <p id="mfa-error" class="form-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block" id="btn-mfa-verify">Verify &amp; Sign In</button>
+        <div class="auth-links-row">
+          <button type="button" class="link-btn" id="btn-toggle-recovery">Use a recovery code instead</button>
+          <button type="button" class="link-btn" id="btn-mfa-cancel">Back to Sign In</button>
+        </div>
+      </form>
+
       <p class="source-link">
         <a href="https://github.com/pixelandpen/book-look" target="_blank" rel="noopener noreferrer">Source code and documentation</a>
       </p>
@@ -43,14 +108,14 @@
   </div>
 
   <!-- Main Application Shell -->
-  <div id="app-shell" class="app-shell">
+  <div id="app-shell" class="app-shell hidden">
     <header class="topbar">
       <div class="topbar-inner">
         <div class="brand">
           <div class="brand-mark" aria-hidden="true">BL</div>
           <div>
             <div class="brand-title">Book Look</div>
-            <div class="brand-sub">Kitchener &amp; Waterloo Public Libraries</div>
+            <div class="brand-sub" id="topbar-family-sub">Kitchener &amp; Waterloo Public Libraries</div>
           </div>
         </div>
         <div class="topbar-actions">
@@ -58,8 +123,8 @@
             <span class="btn-icon" aria-hidden="true">↻</span>
             <span>Sync All</span>
           </button>
-          <button id="btn-logout" class="btn btn-ghost btn-sm hidden" type="button" title="Lock household session">
-            Lock
+          <button id="btn-logout" class="btn btn-ghost btn-sm" type="button" title="Sign out">
+            Sign Out
           </button>
         </div>
       </div>
@@ -67,7 +132,15 @@
 
     <main class="main-content">
       <div id="demo-banner" class="banner banner-info hidden">
-        <strong>Demo Mode Active:</strong> Showing simulated KPL &amp; WPL checkouts so you can try renewals, hold blocks, and ratings without real cards. Set <code>BOOKLOOK_USE_DEMO_PROVIDERS=false</code> for live library portals.
+        <strong>Demo Mode Active:</strong> Showing simulated KPL &amp; WPL checkouts so you can test multi-family accounts, MFA, renewals, hold blocks, and ratings locally. Set <code>BOOKLOOK_USE_DEMO_PROVIDERS=false</code> for live library portals.
+      </div>
+
+      <div id="dev-verify-banner" class="banner banner-warn hidden">
+        <div><strong>Local Dev Email Verification:</strong> Your email is not verified yet.</div>
+        <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <button id="btn-dev-verify-now" class="btn btn-primary btn-sm" type="button">Verify Email Now</button>
+          <small class="muted">In production, this token is emailed via SMTP/SES/Resend.</small>
+        </div>
       </div>
 
       <!-- TAB 1: DASHBOARD / DUE SOON -->
@@ -162,7 +235,7 @@
       <section id="view-catalog" class="view hidden" aria-label="Saved Library Catalogue">
         <div class="view-header">
           <h1>Family Catalogue</h1>
-          <p class="muted">Every book and media item synced from KPL &amp; WPL, stored permanently in PostgreSQL.</p>
+          <p class="muted">Every book and media item synced by your family from KPL &amp; WPL, isolated to your family workspace.</p>
         </div>
 
         <div class="filters-bar">
@@ -182,7 +255,7 @@
         <div class="view-header row-between">
           <div>
             <h1>Family Cards</h1>
-            <p class="muted">Library cards &amp; PINs are encrypted at rest with AES-256-GCM and never stored in Git.</p>
+            <p class="muted">Library cards &amp; PINs are encrypted at rest with per-family AES-256-GCM keys and AEAD binding.</p>
           </div>
           <button id="btn-add-card" class="btn btn-primary btn-sm" type="button">+ Add Card</button>
         </div>
@@ -192,6 +265,209 @@
         <div class="ios-tip-card">
           <h3>Install on iPhone</h3>
           <p class="muted">In Safari on your iPhone, open <strong>Book Look</strong>, tap the <strong>Share</strong> icon, and choose <strong>Add to Home Screen</strong> for a full-screen app experience.</p>
+        </div>
+      </section>
+
+      <!-- TAB 5: ACCOUNT, MFA & FAMILY SECURITY -->
+      <section id="view-account" class="view hidden" aria-label="Account and Security">
+        <div class="view-header">
+          <h1>Account &amp; Security</h1>
+          <p class="muted">Manage two-factor authentication (MFA), family invitations, password, and privacy controls.</p>
+        </div>
+
+        <div class="cards-stack">
+          <!-- Profile Summary -->
+          <article class="item-card" id="account-profile-card">
+            <div class="card-top">
+              <div>
+                <h2 class="item-title" id="acct-display-name">Loading...</h2>
+                <p class="item-author" id="acct-email"></p>
+              </div>
+              <span class="badge badge-member" id="acct-role-badge">Owner</span>
+            </div>
+            <div class="badges-row" id="acct-status-badges"></div>
+          </article>
+
+          <!-- Two-Factor Authentication (MFA) -->
+          <article class="item-card" id="account-mfa-card">
+            <div class="card-top">
+              <div>
+                <h2 class="item-title">Two-Factor Authentication (TOTP MFA)</h2>
+                <p class="item-author">Protect your family's encrypted library cards with Apple Passwords, 1Password, Bitwarden, or Google Authenticator.</p>
+              </div>
+              <span class="badge" id="mfa-status-badge">Off</span>
+            </div>
+
+            <!-- MFA Off state -->
+            <div id="mfa-off-panel">
+              <button id="btn-mfa-start" class="btn btn-primary btn-sm" type="button">Enable Authenticator App (MFA)</button>
+
+              <div id="mfa-setup-box" class="mfa-setup-box hidden">
+                <p class="muted" style="margin:0 0 10px; font-size:0.86rem;">
+                  1. Scan this QR code with your authenticator app (generated locally on this server — never sent to a third-party service):
+                </p>
+                <div id="mfa-qr-container" class="qr-box"></div>
+                <p class="muted" style="margin:10px 0 4px; font-size:0.82rem;">Or enter this setup key manually:</p>
+                <div class="copy-row">
+                  <code id="mfa-manual-key" class="mono-key"></code>
+                  <button id="btn-copy-mfa-key" class="btn btn-ghost btn-sm" type="button">Copy</button>
+                </div>
+                <form id="mfa-confirm-form" style="margin-top:14px;">
+                  <label class="field">
+                    <span>2. Enter the 6-digit code from your authenticator app to activate MFA</span>
+                    <input type="text" id="mfa-confirm-code" inputmode="numeric" autocomplete="one-time-code" required maxlength="12" placeholder="123456" />
+                  </label>
+                  <p id="mfa-confirm-error" class="form-error hidden"></p>
+                  <button type="submit" class="btn btn-primary btn-sm">Confirm &amp; Enable MFA</button>
+                </form>
+              </div>
+            </div>
+
+            <!-- Newly Generated Recovery Codes Banner -->
+            <div id="mfa-recovery-display" class="banner banner-warn hidden">
+              <strong>Save Your Single-Use Recovery Codes Now!</strong>
+              <p class="muted" style="margin:4px 0 10px; font-size:0.82rem;">Each code works once if you lose your phone. They will not be shown again.</p>
+              <div id="mfa-recovery-grid" class="recovery-grid"></div>
+              <div style="margin-top:10px;">
+                <button id="btn-copy-recovery" class="btn btn-ghost btn-sm" type="button">Copy Recovery Codes</button>
+              </div>
+            </div>
+
+            <!-- MFA On state -->
+            <div id="mfa-on-panel" class="hidden">
+              <p class="muted" id="mfa-recovery-count-text" style="margin:0 0 12px; font-size:0.86rem;"></p>
+              <div class="card-actions" style="border-top:none; padding-top:0;">
+                <button id="btn-toggle-regen-codes" class="btn btn-ghost btn-sm" type="button">Regenerate Recovery Codes</button>
+                <button id="btn-toggle-disable-mfa" class="btn btn-danger btn-sm" type="button">Disable MFA</button>
+              </div>
+
+              <form id="mfa-regen-form" class="sub-panel hidden">
+                <label class="field">
+                  <span>Current Password</span>
+                  <input type="password" id="regen-password" autocomplete="current-password" required />
+                </label>
+                <label class="field">
+                  <span>Current 6-Digit Authenticator Code</span>
+                  <input type="text" id="regen-code" inputmode="numeric" required maxlength="12" placeholder="123456" />
+                </label>
+                <p id="regen-error" class="form-error hidden"></p>
+                <button type="submit" class="btn btn-primary btn-sm">Generate 8 New Recovery Codes</button>
+              </form>
+
+              <form id="mfa-disable-form" class="sub-panel hidden">
+                <label class="field">
+                  <span>Current Password</span>
+                  <input type="password" id="disable-mfa-password" autocomplete="current-password" required />
+                </label>
+                <label class="field">
+                  <span>Authenticator Code (or Recovery Code)</span>
+                  <input type="text" id="disable-mfa-code" required maxlength="16" placeholder="123456 or ABCD-EFGH" />
+                </label>
+                <label class="checkbox-field">
+                  <input type="checkbox" id="disable-mfa-is-recovery" />
+                  <span>This is a recovery code</span>
+                </label>
+                <p id="disable-mfa-error" class="form-error hidden"></p>
+                <button type="submit" class="btn btn-danger btn-sm">Confirm Disable MFA</button>
+              </form>
+            </div>
+          </article>
+
+          <!-- Family Users & Invitations -->
+          <article class="item-card">
+            <h2 class="item-title">Family Workspace Members</h2>
+            <p class="item-author">Share library cards, due-soon alerts, and ratings with partners or kids under separate email logins.</p>
+            <div id="family-users-list" class="mini-list"></div>
+
+            <div id="family-invite-section" class="sub-panel hidden">
+              <h3 style="margin:0 0 8px; font-size:0.94rem;">Invite a Family Member</h3>
+              <form id="invite-form">
+                <label class="field">
+                  <span>Member Email Address</span>
+                  <input type="email" id="invite-email" required maxlength="254" placeholder="partner@example.com" />
+                </label>
+                <label class="field">
+                  <span>Role</span>
+                  <select id="invite-role">
+                    <option value="Member">Member (manage cards, sync, renew, rate)</option>
+                    <option value="Owner">Owner (also manage invitations &amp; settings)</option>
+                  </select>
+                </label>
+                <p id="invite-error" class="form-error hidden"></p>
+                <button type="submit" class="btn btn-primary btn-sm">Create Invitation</button>
+              </form>
+              <div id="dev-invite-result" class="banner banner-info hidden" style="margin-top:12px;">
+                <strong>Local Dev Invite Link (open in an Incognito window to test joining):</strong>
+                <div class="copy-row" style="margin-top:6px;">
+                  <code id="dev-invite-link" class="mono-key" style="font-size:0.78rem;"></code>
+                  <button id="btn-copy-invite" class="btn btn-ghost btn-sm" type="button">Copy</button>
+                </div>
+              </div>
+              <div id="pending-invitations-list" class="mini-list" style="margin-top:10px;"></div>
+            </div>
+          </article>
+
+          <!-- Family Settings (Owner Only) -->
+          <article class="item-card hidden" id="family-settings-card">
+            <h2 class="item-title">Family Settings</h2>
+            <form id="family-settings-form">
+              <label class="field">
+                <span>Family Name</span>
+                <input type="text" id="settings-family-name" required maxlength="100" />
+              </label>
+              <label class="field">
+                <span>"Almost Due" Warning Window (days)</span>
+                <input type="number" id="settings-threshold" min="1" max="14" required value="3" />
+              </label>
+              <button type="submit" class="btn btn-primary btn-sm">Save Family Settings</button>
+            </form>
+          </article>
+
+          <!-- Change Password -->
+          <article class="item-card">
+            <h2 class="item-title">Change Password</h2>
+            <p class="item-author">Changing your password rotates your security stamp and signs out all other devices immediately.</p>
+            <form id="change-password-form">
+              <label class="field">
+                <span>Current Password</span>
+                <input type="password" id="cp-current" autocomplete="current-password" required />
+              </label>
+              <label class="field">
+                <span>New Password (12+ chars)</span>
+                <input type="password" id="cp-new" autocomplete="new-password" required minlength="12" maxlength="128" />
+              </label>
+              <p id="cp-error" class="form-error hidden"></p>
+              <button type="submit" class="btn btn-ghost btn-sm">Update Password</button>
+            </form>
+          </article>
+
+          <!-- Privacy, Data Export & Deletion -->
+          <article class="item-card">
+            <h2 class="item-title">Privacy &amp; Data Controls</h2>
+            <p class="item-author">Export your family's reading history and ratings as JSON (never includes raw PINs or passwords), or permanently erase your account.</p>
+            <div class="card-actions" style="border-top:none; padding-top:0;">
+              <button id="btn-export-data" class="btn btn-ghost btn-sm" type="button">Download Family Data (JSON)</button>
+              <button id="btn-toggle-delete-account" class="btn btn-danger btn-sm" type="button">Delete Account...</button>
+            </div>
+            <form id="delete-account-form" class="sub-panel hidden">
+              <label class="field">
+                <span>Confirm with Current Password</span>
+                <input type="password" id="delete-password" autocomplete="current-password" required />
+              </label>
+              <label class="checkbox-field" id="delete-family-checkbox-wrap">
+                <input type="checkbox" id="delete-entire-family" />
+                <span>Permanently delete the entire family workspace (all logins, encrypted library cards, checkouts, and ratings)</span>
+              </label>
+              <p id="delete-error" class="form-error hidden"></p>
+              <button type="submit" class="btn btn-danger btn-sm">Permanently Delete</button>
+            </form>
+          </article>
+
+          <!-- Security Audit Log -->
+          <article class="item-card">
+            <h2 class="item-title">Recent Security Activity</h2>
+            <div id="audit-log-list" class="mini-list"></div>
+          </article>
         </div>
       </section>
 
@@ -218,6 +494,10 @@
         <span class="nav-icon" aria-hidden="true">🪪</span>
         <span>Cards</span>
       </button>
+      <button class="nav-tab" data-view="account" type="button">
+        <span class="nav-icon" aria-hidden="true">🛡️</span>
+        <span>Account</span>
+      </button>
     </nav>
   </div>
 
@@ -237,7 +517,7 @@
         <label class="field">
           <span>First and Last Name (for library login)</span>
           <input type="text" id="member-fullname" autocomplete="name" maxlength="120" placeholder="e.g. Jordan Smith" />
-          <small class="hint" id="member-fullname-hint">Required by KPL &amp; WPL login. Encrypted with AES-256-GCM at rest.</small>
+          <small class="hint" id="member-fullname-hint">Required by KPL &amp; WPL login. Encrypted with per-family AES-256-GCM at rest.</small>
         </label>
         <label class="field">
           <span>Library System</span>

@@ -10,6 +10,7 @@ namespace BookLook.Application.Services;
 
 public sealed class CheckoutService(
     IBookLookDbContext dbContext,
+    ITenantContext tenantContext,
     ICredentialProtector credentialProtector,
     ILibraryCatalogClientFactory clientFactory,
     IDashboardCache dashboardCache,
@@ -20,17 +21,19 @@ public sealed class CheckoutService(
         bool bypassCache = false,
         CancellationToken cancellationToken = default)
     {
+        var familyId = tenantContext.RequireFamilyId();
+
         if (!bypassCache)
         {
-            var cached = await dashboardCache.GetDashboardAsync(cancellationToken);
+            var cached = await dashboardCache.GetDashboardAsync(familyId, cancellationToken);
             if (cached is not null)
             {
                 return (cached, true);
             }
         }
 
-        var response = await BuildDashboardAsync(cancellationToken);
-        await dashboardCache.SetDashboardAsync(response, cancellationToken);
+        var response = await BuildDashboardAsync(familyId, cancellationToken);
+        await dashboardCache.SetDashboardAsync(familyId, response, cancellationToken);
         return (response, false);
     }
 
@@ -42,15 +45,15 @@ public sealed class CheckoutService(
         return dashboard;
     }
 
-    private async Task<DashboardResponse> BuildDashboardAsync(CancellationToken cancellationToken)
+    private async Task<DashboardResponse> BuildDashboardAsync(Guid familyId, CancellationToken cancellationToken)
     {
-
         var now = timeProvider.GetUtcNow();
         var today = DateOnly.FromDateTime(now.UtcDateTime);
-        var threshold = options.Value.AlmostDueThresholdDays;
+        var threshold = await GetFamilyThresholdAsync(familyId, cancellationToken);
 
         var members = await dbContext.HouseholdMembers
             .AsNoTracking()
+            .Where(m => m.FamilyId == familyId)
             .Include(m => m.Checkouts)
             .Include(m => m.Holds)
             .OrderBy(m => m.DisplayName)
@@ -59,9 +62,9 @@ public sealed class CheckoutService(
 
         var activeHoldRecords = await dbContext.HoldRecords
             .AsNoTracking()
+            .Where(h => h.FamilyId == familyId && h.IsActive)
             .Include(h => h.HouseholdMember)
             .Include(h => h.CatalogItem)
-            .Where(h => h.IsActive)
             .OrderBy(h => h.Status)
             .ThenBy(h => h.PickupByDate)
             .ThenBy(h => h.QueuePosition)
@@ -69,15 +72,18 @@ public sealed class CheckoutService(
 
         var allCheckouts = await dbContext.CheckoutRecords
             .AsNoTracking()
+            .Where(c => c.FamilyId == familyId)
             .Include(c => c.HouseholdMember)
             .Include(c => c.CatalogItem)
             .OrderBy(c => c.DueDate)
             .ThenBy(c => c.CatalogItem.Title)
             .ToListAsync(cancellationToken);
 
-        var totalCatalogItems = await dbContext.CatalogItems
-            .AsNoTracking()
-            .CountAsync(cancellationToken);
+        var familyCatalogItemIds = allCheckouts
+            .Select(c => c.CatalogItemId)
+            .Concat(activeHoldRecords.Select(h => h.CatalogItemId))
+            .Distinct()
+            .Count();
 
         List<CheckoutItemDto> overdueItems = [];
         List<CheckoutItemDto> almostDueItems = [];
@@ -158,7 +164,7 @@ public sealed class CheckoutService(
             ActiveHoldsCount: activeHoldDtos.Count,
             HoldsReadyForPickupCount: readyForPickupHolds.Count,
             TotalFinesBalance: totalFines,
-            TotalCatalogItems: totalCatalogItems,
+            TotalCatalogItems: familyCatalogItemIds,
             ReturnedHistoryCount: returnedItems.Count,
             ReadOrUsedCount: readOrUsedCount,
             AverageHouseholdRating: ratings.Count > 0 ? Math.Round(ratings.Average(), 2) : null);
@@ -190,11 +196,13 @@ public sealed class CheckoutService(
         string? search = null,
         CancellationToken cancellationToken = default)
     {
+        var familyId = tenantContext.RequireFamilyId();
         var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
-        var threshold = options.Value.AlmostDueThresholdDays;
+        var threshold = await GetFamilyThresholdAsync(familyId, cancellationToken);
 
         var query = dbContext.CheckoutRecords
             .AsNoTracking()
+            .Where(c => c.FamilyId == familyId)
             .Include(c => c.HouseholdMember)
             .Include(c => c.CatalogItem)
             .AsQueryable();
@@ -257,11 +265,13 @@ public sealed class CheckoutService(
         bool? readyForPickupOnly = null,
         CancellationToken cancellationToken = default)
     {
+        var familyId = tenantContext.RequireFamilyId();
+
         var query = dbContext.HoldRecords
             .AsNoTracking()
+            .Where(h => h.FamilyId == familyId && h.IsActive)
             .Include(h => h.HouseholdMember)
             .Include(h => h.CatalogItem)
-            .Where(h => h.IsActive)
             .AsQueryable();
 
         if (librarySystem is { } lib)
@@ -289,9 +299,33 @@ public sealed class CheckoutService(
         string? search = null,
         CancellationToken cancellationToken = default)
     {
+        var familyId = tenantContext.RequireFamilyId();
+
+        // Strictly scope catalogue entries and aggregated ratings to items borrowed or held by THIS family
+        var checkoutCatalogIds = await dbContext.CheckoutRecords
+            .AsNoTracking()
+            .Where(r => r.FamilyId == familyId)
+            .Select(r => r.CatalogItemId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        var holdCatalogIds = await dbContext.HoldRecords
+            .AsNoTracking()
+            .Where(h => h.FamilyId == familyId)
+            .Select(h => h.CatalogItemId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        var familyCatalogIds = checkoutCatalogIds.Concat(holdCatalogIds).Distinct().ToList();
+        if (familyCatalogIds.Count == 0)
+        {
+            return [];
+        }
+
         var query = dbContext.CatalogItems
             .AsNoTracking()
-            .Include(ci => ci.CheckoutRecords)
+            .Where(ci => familyCatalogIds.Contains(ci.Id))
+            .Include(ci => ci.CheckoutRecords.Where(r => r.FamilyId == familyId))
             .AsQueryable();
 
         if (librarySystem is { } lib)
@@ -320,12 +354,14 @@ public sealed class CheckoutService(
 
         foreach (var ci in items)
         {
-            var ratings = ci.CheckoutRecords
+            var familyCheckouts = ci.CheckoutRecords.Where(r => r.FamilyId == familyId).ToList();
+
+            var ratings = familyCheckouts
                 .Where(r => r.Feedback.WasReadOrUsed == true && r.Feedback.Rating.HasValue)
                 .Select(r => r.Feedback.Rating!.Value)
                 .ToList();
 
-            var latest = ci.CheckoutRecords
+            var latest = familyCheckouts
                 .OrderByDescending(r => r.FirstCheckedOutOn)
                 .FirstOrDefault();
 
@@ -343,12 +379,12 @@ public sealed class CheckoutService(
                 PublicationYear: ci.PublicationYear,
                 CoverImageUrl: ci.CoverImageUrl,
                 CatalogUrl: ci.CatalogUrl,
-                TotalCheckouts: ci.CheckoutRecords.Count,
-                IsCurrentlyCheckedOut: ci.CheckoutRecords.Any(r => r.ReturnedOn is null),
+                TotalCheckouts: familyCheckouts.Count,
+                IsCurrentlyCheckedOut: familyCheckouts.Any(r => r.ReturnedOn is null),
                 LastCheckedOutOn: latest?.FirstCheckedOutOn,
                 LastReturnedOn: latest?.ReturnedOn,
                 AverageRating: ratings.Count > 0 ? Math.Round(ratings.Average(), 2) : null,
-                ReadCount: ci.CheckoutRecords.Count(r => r.Feedback.WasReadOrUsed == true)));
+                ReadCount: familyCheckouts.Count(r => r.Feedback.WasReadOrUsed == true)));
         }
 
         return result;
@@ -358,10 +394,11 @@ public sealed class CheckoutService(
         Guid checkoutId,
         CancellationToken cancellationToken = default)
     {
+        var familyId = tenantContext.RequireFamilyId();
         var record = await dbContext.CheckoutRecords
             .Include(c => c.HouseholdMember)
             .Include(c => c.CatalogItem)
-            .FirstOrDefaultAsync(c => c.Id == checkoutId, cancellationToken);
+            .FirstOrDefaultAsync(c => c.Id == checkoutId && c.FamilyId == familyId, cancellationToken);
 
         if (record is null)
         {
@@ -378,9 +415,9 @@ public sealed class CheckoutService(
 
         var credentials = new LibraryCredentials(
             record.HouseholdMember.LibrarySystem,
-            credentialProtector.Unprotect(record.HouseholdMember.EncryptedFullName),
-            credentialProtector.Unprotect(record.HouseholdMember.EncryptedCardNumber),
-            credentialProtector.Unprotect(record.HouseholdMember.EncryptedPassword));
+            credentialProtector.Unprotect(record.HouseholdMember.EncryptedFullName, MemberService.FullNamePurpose(familyId)),
+            credentialProtector.Unprotect(record.HouseholdMember.EncryptedCardNumber, MemberService.CardNumberPurpose(familyId)),
+            credentialProtector.Unprotect(record.HouseholdMember.EncryptedPassword, MemberService.PasswordPurpose(familyId)));
 
         var client = clientFactory.GetClient(record.HouseholdMember.LibrarySystem);
         var previousDueDate = record.DueDate;
@@ -394,7 +431,7 @@ public sealed class CheckoutService(
         };
 
         await dbContext.SaveChangesAsync(cancellationToken);
-        await dashboardCache.InvalidateAsync(cancellationToken);
+        await dashboardCache.InvalidateAsync(familyId, cancellationToken);
         return outcome;
     }
 
@@ -402,13 +439,15 @@ public sealed class CheckoutService(
         LibrarySystem? librarySystem = null,
         CancellationToken cancellationToken = default)
     {
+        var familyId = tenantContext.RequireFamilyId();
         var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
-        var threshold = options.Value.AlmostDueThresholdDays;
+        var threshold = await GetFamilyThresholdAsync(familyId, cancellationToken);
 
         var query = dbContext.CheckoutRecords
             .AsNoTracking()
+            .Where(c => c.FamilyId == familyId && c.ReturnedOn == null)
             .Include(c => c.CatalogItem)
-            .Where(c => c.ReturnedOn == null);
+            .AsQueryable();
 
         if (librarySystem is { } lib)
         {
@@ -460,8 +499,9 @@ public sealed class CheckoutService(
         UpdateFeedbackRequest request,
         CancellationToken cancellationToken = default)
     {
+        var familyId = tenantContext.RequireFamilyId();
         var record = await dbContext.CheckoutRecords
-            .FirstOrDefaultAsync(c => c.Id == checkoutId, cancellationToken);
+            .FirstOrDefaultAsync(c => c.Id == checkoutId && c.FamilyId == familyId, cancellationToken);
 
         if (record is null)
         {
@@ -477,10 +517,21 @@ public sealed class CheckoutService(
         if (outcome is FeedbackUpdated)
         {
             await dbContext.SaveChangesAsync(cancellationToken);
-            await dashboardCache.InvalidateAsync(cancellationToken);
+            await dashboardCache.InvalidateAsync(familyId, cancellationToken);
         }
 
         return outcome;
+    }
+
+    private async Task<int> GetFamilyThresholdAsync(Guid familyId, CancellationToken cancellationToken)
+    {
+        var threshold = await dbContext.Families
+            .AsNoTracking()
+            .Where(f => f.Id == familyId)
+            .Select(f => (int?)f.AlmostDueThresholdDays)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return threshold ?? options.Value.AlmostDueThresholdDays;
     }
 
     private static RenewalOutcome HandleRenewalSuccess(

@@ -2,6 +2,7 @@ using BookLook.Application.Abstractions;
 using BookLook.Application.Contracts;
 using BookLook.Application.Options;
 using BookLook.Application.Services;
+using BookLook.Domain.Entities;
 using BookLook.Domain.Enums;
 using BookLook.Domain.Unions;
 using BookLook.Infrastructure.Persistence;
@@ -17,6 +18,7 @@ public sealed class LibrarySyncServiceTests : IDisposable
 {
     private readonly SqliteConnection _connection;
     private readonly BookLookDbContext _dbContext;
+    private readonly TenantContext _tenantContext;
     private readonly AesGcmCredentialProtector _protector;
     private readonly FakeTimeProvider _timeProvider;
     private readonly NoOpDashboardCache _cache = new();
@@ -26,12 +28,24 @@ public sealed class LibrarySyncServiceTests : IDisposable
         _connection = new SqliteConnection("Data Source=:memory:");
         _connection.Open();
 
+        var familyId = Guid.CreateVersion7();
+        _tenantContext = TenantContext.ForFamily(familyId);
+
         var dbOptions = new DbContextOptionsBuilder<BookLookDbContext>()
             .UseSqlite(_connection)
             .Options;
 
-        _dbContext = new BookLookDbContext(dbOptions);
+        _dbContext = new BookLookDbContext(dbOptions, _tenantContext);
         _dbContext.Database.EnsureCreated();
+        _dbContext.Families.Add(new Family
+        {
+            Id = familyId,
+            Name = "Test Family",
+            AlmostDueThresholdDays = 3,
+            CreatedAt = new DateTimeOffset(2026, 12, 3, 14, 0, 0, TimeSpan.Zero)
+        });
+        _dbContext.SaveChanges();
+
         _protector = AesGcmCredentialProtector.FromMasterKey(Enumerable.Repeat((byte)7, 32).ToArray());
         _timeProvider = new FakeTimeProvider(new DateTimeOffset(2026, 12, 3, 14, 0, 0, TimeSpan.Zero));
     }
@@ -57,9 +71,10 @@ public sealed class LibrarySyncServiceTests : IDisposable
         ]);
 
         var opts = Options.Create(new BookLookOptions { AlmostDueThresholdDays = 3 });
-        var memberService = new MemberService(_dbContext, _protector, _cache, _timeProvider, opts);
+        var memberService = new MemberService(_dbContext, _tenantContext, _protector, _cache, _timeProvider, opts);
         var syncService = new LibrarySyncService(
             _dbContext,
+            _tenantContext,
             _protector,
             new SingleClientFactory(fakeClient),
             _cache,
@@ -120,13 +135,13 @@ public sealed class LibrarySyncServiceTests : IDisposable
 
     private sealed class NoOpDashboardCache : IDashboardCache
     {
-        public Task<DashboardResponse?> GetDashboardAsync(CancellationToken cancellationToken = default) =>
+        public Task<DashboardResponse?> GetDashboardAsync(Guid familyId, CancellationToken cancellationToken = default) =>
             Task.FromResult<DashboardResponse?>(null);
 
-        public Task SetDashboardAsync(DashboardResponse dashboard, CancellationToken cancellationToken = default) =>
+        public Task SetDashboardAsync(Guid familyId, DashboardResponse dashboard, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
 
-        public Task InvalidateAsync(CancellationToken cancellationToken = default) =>
+        public Task InvalidateAsync(Guid familyId, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
     }
 

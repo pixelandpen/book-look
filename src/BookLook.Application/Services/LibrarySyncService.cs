@@ -14,6 +14,7 @@ namespace BookLook.Application.Services;
 
 public sealed class LibrarySyncService(
     IBookLookDbContext dbContext,
+    ITenantContext tenantContext,
     ICredentialProtector credentialProtector,
     ILibraryCatalogClientFactory clientFactory,
     IDashboardCache dashboardCache,
@@ -25,9 +26,11 @@ public sealed class LibrarySyncService(
 
     public async Task<SyncAllResponse> SyncAllActiveMembersAsync(CancellationToken cancellationToken = default)
     {
+        var familyId = tenantContext.RequireFamilyId();
+
         var memberIds = await dbContext.HouseholdMembers
             .AsNoTracking()
-            .Where(m => m.IsActive)
+            .Where(m => m.FamilyId == familyId && m.IsActive)
             .OrderBy(m => m.DisplayName)
             .Select(m => m.Id)
             .ToListAsync(cancellationToken);
@@ -60,7 +63,7 @@ public sealed class LibrarySyncService(
                     failed++;
                     var member = await dbContext.HouseholdMembers
                         .AsNoTracking()
-                        .FirstOrDefaultAsync(m => m.Id == memberId, cancellationToken);
+                        .FirstOrDefaultAsync(m => m.Id == memberId && m.FamilyId == familyId, cancellationToken);
                     results.Add(new SyncMemberResultDto(
                         memberId,
                         member?.DisplayName ?? "Unknown",
@@ -86,7 +89,10 @@ public sealed class LibrarySyncService(
         Guid memberId,
         CancellationToken cancellationToken = default)
     {
+        var familyId = tenantContext.RequireFamilyId();
+
         using var activity = ActivitySource.StartActivity("SyncMemberAccount");
+        activity?.SetTag("booklook.family_id", familyId.ToString());
         activity?.SetTag("booklook.member_id", memberId.ToString());
 
         var member = await dbContext.HouseholdMembers
@@ -94,7 +100,7 @@ public sealed class LibrarySyncService(
             .ThenInclude(c => c.CatalogItem)
             .Include(m => m.Holds)
             .ThenInclude(h => h.CatalogItem)
-            .FirstOrDefaultAsync(m => m.Id == memberId, cancellationToken);
+            .FirstOrDefaultAsync(m => m.Id == memberId && m.FamilyId == familyId, cancellationToken);
 
         if (member is null)
         {
@@ -105,9 +111,9 @@ public sealed class LibrarySyncService(
 
         var credentials = new LibraryCredentials(
             member.LibrarySystem,
-            credentialProtector.Unprotect(member.EncryptedFullName),
-            credentialProtector.Unprotect(member.EncryptedCardNumber),
-            credentialProtector.Unprotect(member.EncryptedPassword));
+            credentialProtector.Unprotect(member.EncryptedFullName, MemberService.FullNamePurpose(familyId)),
+            credentialProtector.Unprotect(member.EncryptedCardNumber, MemberService.CardNumberPurpose(familyId)),
+            credentialProtector.Unprotect(member.EncryptedPassword, MemberService.PasswordPurpose(familyId)));
 
         var client = clientFactory.GetClient(member.LibrarySystem);
         var fetchResult = await client.FetchCheckoutsAsync(credentials, cancellationToken);
@@ -138,11 +144,12 @@ public sealed class LibrarySyncService(
         member.LastSyncStatus = error.IsAuthenticationFailure ? "AuthFailed" : "Failed";
         member.LastSyncError = error.Message;
         await dbContext.SaveChangesAsync(cancellationToken);
-        await dashboardCache.InvalidateAsync(cancellationToken);
+        await dashboardCache.InvalidateAsync(member.FamilyId, cancellationToken);
 
         logger.LogWarning(
-            "Sync failed for member {MemberId} ({Library}): {Error}",
+            "Sync failed for member {MemberId} in family {FamilyId} ({Library}): {Error}",
             member.Id,
+            member.FamilyId,
             member.LibrarySystem.ShortCode(),
             error.Message);
 
@@ -232,6 +239,7 @@ public sealed class LibrarySyncService(
             {
                 var record = new CheckoutRecord
                 {
+                    FamilyId = member.FamilyId,
                     HouseholdMemberId = member.Id,
                     HouseholdMember = member,
                     CatalogItemId = catalogItem.Id,
@@ -287,7 +295,12 @@ public sealed class LibrarySyncService(
         var autoRenewed = 0;
         if (member.AutoRenewAlmostDue)
         {
-            var threshold = options.Value.AlmostDueThresholdDays;
+            var threshold = await dbContext.Families
+                .AsNoTracking()
+                .Where(f => f.Id == member.FamilyId)
+                .Select(f => (int?)f.AlmostDueThresholdDays)
+                .FirstOrDefaultAsync(cancellationToken) ?? options.Value.AlmostDueThresholdDays;
+
             var candidates = member.Checkouts
                 .Where(c => c.ReturnedOn is null)
                 .Where(c => c.EvaluateUrgency(today, threshold) is AlmostDue)
@@ -358,6 +371,7 @@ public sealed class LibrarySyncService(
                 {
                     var hold = new HoldRecord
                     {
+                        FamilyId = member.FamilyId,
                         HouseholdMemberId = member.Id,
                         HouseholdMember = member,
                         CatalogItemId = holdCatalogItem.Id,
@@ -402,7 +416,7 @@ public sealed class LibrarySyncService(
         member.LastSyncError = null;
 
         await dbContext.SaveChangesAsync(cancellationToken);
-        await dashboardCache.InvalidateAsync(cancellationToken);
+        await dashboardCache.InvalidateAsync(member.FamilyId, cancellationToken);
 
         return new SyncSucceeded(
             member.Id,

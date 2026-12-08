@@ -29,16 +29,36 @@ public sealed class AesGcmCredentialProtectorTests
     }
 
     [Fact]
+    public void ProtectV2WithTenantContext_RejectsWrongTenantOrWrongFieldPurpose()
+    {
+        var protector = CreateProtector();
+        var familyA = Guid.CreateVersion7();
+        var familyB = Guid.CreateVersion7();
+
+        var contextA = $"family:{familyA:N}:member:pin";
+        var contextB = $"family:{familyB:N}:member:pin";
+        var contextOtherField = $"family:{familyA:N}:member:card";
+
+        var cipher = protector.Protect("super-secret-pin", contextA);
+        Assert.StartsWith("v2:", cipher, StringComparison.Ordinal);
+        Assert.Equal("super-secret-pin", protector.Unprotect(cipher, contextA));
+
+        // Copying ciphertext to another family or another column fails AEAD tag check
+        Assert.ThrowsAny<CryptographicException>(() => protector.Unprotect(cipher, contextB));
+        Assert.ThrowsAny<CryptographicException>(() => protector.Unprotect(cipher, contextOtherField));
+    }
+
+    [Fact]
     public void Unprotect_ThrowsCryptographicException_WhenCiphertextTampered()
     {
         var protector = CreateProtector();
-        var cipher = protector.Protect("super-secret-pin-1234");
+        var cipher = protector.Protect("super-secret-pin-1234", "family:test:pin");
         var parts = cipher.Split(':');
         var bytes = Convert.FromBase64String(parts[3]);
         bytes[0] ^= 0xFF;
         var tampered = $"{parts[0]}:{parts[1]}:{parts[2]}:{Convert.ToBase64String(bytes)}";
 
-        Assert.ThrowsAny<CryptographicException>(() => protector.Unprotect(tampered));
+        Assert.ThrowsAny<CryptographicException>(() => protector.Unprotect(tampered, "family:test:pin"));
     }
 
     [Fact]
@@ -46,22 +66,26 @@ public sealed class AesGcmCredentialProtectorTests
     {
         var protectorA = CreateProtector(1);
         var protectorB = CreateProtector(2);
-        var cipher = protectorA.Protect("1234");
+        var cipher = protectorA.Protect("1234", "family:test:pin");
 
-        Assert.ThrowsAny<CryptographicException>(() => protectorB.Unprotect(cipher));
+        Assert.ThrowsAny<CryptographicException>(() => protectorB.Unprotect(cipher, "family:test:pin"));
     }
 
     [Fact]
-    public void ComputeCardHash_IsDeterministicAndNormalizedPerLibrary()
+    public void ComputeCardHash_IsDeterministicNormalizedAndIsolatedPerFamily()
     {
         var protector = CreateProtector();
+        var familyA = Guid.CreateVersion7();
+        var familyB = Guid.CreateVersion7();
 
-        var hash1 = protector.ComputeCardHash(LibrarySystem.Kpl, "29123 0001-2345");
-        var hash2 = protector.ComputeCardHash(LibrarySystem.Kpl, "2912300012345");
-        var hashWpl = protector.ComputeCardHash(LibrarySystem.Wpl, "2912300012345");
+        var hash1 = protector.ComputeCardHash(familyA, LibrarySystem.Kpl, "29123 0001-2345");
+        var hash2 = protector.ComputeCardHash(familyA, LibrarySystem.Kpl, "2912300012345");
+        var hashWpl = protector.ComputeCardHash(familyA, LibrarySystem.Wpl, "2912300012345");
+        var hashOtherFamily = protector.ComputeCardHash(familyB, LibrarySystem.Kpl, "2912300012345");
 
         Assert.Equal(hash1, hash2);
         Assert.NotEqual(hash1, hashWpl);
+        Assert.NotEqual(hash1, hashOtherFamily);
     }
 
     [Theory]

@@ -3,6 +3,7 @@ using BookLook.Application.Options;
 using BookLook.Domain.Enums;
 using BookLook.Infrastructure.Background;
 using BookLook.Infrastructure.Caching;
+using BookLook.Infrastructure.Email;
 using BookLook.Infrastructure.Libraries;
 using BookLook.Infrastructure.Persistence;
 using BookLook.Infrastructure.Security;
@@ -21,6 +22,10 @@ public static class DependencyInjection
     {
         services.AddSingleton(TimeProvider.System);
 
+        // Scoped multi-tenant context shared by middleware, services, and EF Core Global Query Filters
+        services.AddScoped<TenantContext>();
+        services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
+
         var postgresConn = configuration.GetConnectionString("Postgres");
         var sqliteConn = configuration.GetConnectionString("Sqlite");
 
@@ -32,11 +37,13 @@ public static class DependencyInjection
                 {
                     npgsql.MigrationsAssembly(typeof(BookLookDbContext).Assembly.GetName().Name);
                     npgsql.EnableRetryOnFailure(maxRetryCount: 5);
+                    npgsql.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery);
                 });
             }
             else if (!string.IsNullOrWhiteSpace(sqliteConn))
             {
-                options.UseSqlite(sqliteConn);
+                options.UseSqlite(sqliteConn, sqlite =>
+                    sqlite.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery));
             }
             else
             {
@@ -62,6 +69,9 @@ public static class DependencyInjection
         }
 
         services.AddSingleton<ICredentialProtector, AesGcmCredentialProtector>();
+        services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
+        services.AddSingleton<ITotpService, TotpService>();
+        services.AddSingleton<IEmailSender, DevConsoleEmailSender>();
         services.AddSingleton<IDashboardCache, RedisDashboardCache>();
 
         services.AddSingleton<ILibraryCatalogClientFactory>(sp =>

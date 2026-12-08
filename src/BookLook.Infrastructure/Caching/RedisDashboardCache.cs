@@ -9,7 +9,8 @@ using Microsoft.Extensions.Options;
 namespace BookLook.Infrastructure.Caching;
 
 /// <summary>
-/// Redis-backed (or in-memory distributed cache fallback) dashboard cache with graceful error resilience.
+/// Tenant-isolated, Redis-backed (or in-memory distributed cache fallback) dashboard cache with graceful error resilience.
+/// Every cache key is namespaced by <c>familyId</c> so cached dashboards can never cross family boundaries.
 /// </summary>
 public sealed class RedisDashboardCache(
     IDistributedCache cache,
@@ -19,17 +20,17 @@ public sealed class RedisDashboardCache(
 {
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
 
-    private string CurrentCacheKey()
-    {
-        var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
-        return $"dashboard:v1:{today:yyyy-MM-dd}";
-    }
+    private static string BuildCacheKey(Guid familyId, DateOnly date) =>
+        $"dashboard:v2:{familyId:N}:{date:yyyy-MM-dd}";
 
-    public async Task<DashboardResponse?> GetDashboardAsync(CancellationToken cancellationToken = default)
+    public async Task<DashboardResponse?> GetDashboardAsync(
+        Guid familyId,
+        CancellationToken cancellationToken = default)
     {
         try
         {
-            var json = await cache.GetStringAsync(CurrentCacheKey(), cancellationToken);
+            var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
+            var json = await cache.GetStringAsync(BuildCacheKey(familyId, today), cancellationToken);
             if (string.IsNullOrWhiteSpace(json))
             {
                 return null;
@@ -39,19 +40,22 @@ public sealed class RedisDashboardCache(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Dashboard cache read failed; falling back to PostgreSQL.");
+            logger.LogWarning(ex, "Dashboard cache read failed for family {FamilyId}; falling back to database.", familyId);
             return null;
         }
     }
 
-    public async Task SetDashboardAsync(DashboardResponse dashboard, CancellationToken cancellationToken = default)
+    public async Task SetDashboardAsync(
+        Guid familyId,
+        DashboardResponse dashboard,
+        CancellationToken cancellationToken = default)
     {
         try
         {
             var ttlSeconds = Math.Max(60, options.Value.DashboardCacheSeconds);
             var json = JsonSerializer.Serialize(dashboard, SerializerOptions);
             await cache.SetStringAsync(
-                $"dashboard:v1:{dashboard.ReferenceDate:yyyy-MM-dd}",
+                BuildCacheKey(familyId, dashboard.ReferenceDate),
                 json,
                 new DistributedCacheEntryOptions
                 {
@@ -61,21 +65,21 @@ public sealed class RedisDashboardCache(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Dashboard cache write failed; continuing without caching.");
+            logger.LogWarning(ex, "Dashboard cache write failed for family {FamilyId}; continuing without caching.", familyId);
         }
     }
 
-    public async Task InvalidateAsync(CancellationToken cancellationToken = default)
+    public async Task InvalidateAsync(Guid familyId, CancellationToken cancellationToken = default)
     {
         try
         {
             var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
-            await cache.RemoveAsync($"dashboard:v1:{today:yyyy-MM-dd}", cancellationToken);
-            await cache.RemoveAsync($"dashboard:v1:{today.AddDays(-1):yyyy-MM-dd}", cancellationToken);
+            await cache.RemoveAsync(BuildCacheKey(familyId, today), cancellationToken);
+            await cache.RemoveAsync(BuildCacheKey(familyId, today.AddDays(-1)), cancellationToken);
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Dashboard cache invalidation failed.");
+            logger.LogWarning(ex, "Dashboard cache invalidation failed for family {FamilyId}.", familyId);
         }
     }
 }

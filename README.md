@@ -24,11 +24,17 @@ Built with modern **C# 15 / .NET 11**, **ASP.NET Core 11 Minimal APIs**, **EF Co
   - Every book, audiobook, DVD, Blu-ray, board game, or other media item synced from KPL or WPL is stored permanently in PostgreSQL (`catalog_items`, `checkout_records`, `hold_records`), even after items are returned.
   - Automatically tracks the **full date range** from `FirstCheckedOutOn` through `ReturnedOn` when an item is returned.
   - Records **"Was it read / used?" (`Yes` / `No` / `Not yet`)**, **"Rating out of 5"** (strictly `1–5` when read/used, or **`N/A`** when not read/used), and optional family notes.
+- **Multi-Tenant Family Accounts, Email Login & TOTP MFA (SaaS Branch):**
+  - Each family creates its own isolated workspace (`Family`) with email + strong password accounts (PBKDF2-HMAC-SHA512, 210,000 iterations, per-account lockout after 5 failed attempts, and IP rate limiting).
+  - Built-in **RFC 6238 TOTP Two-Factor Authentication (MFA)** with offline server-generated SVG QR codes (compatible with Apple Passwords, 1Password, Bitwarden, and Google Authenticator), replay protection, and 8 single-use hashed recovery codes.
+  - Family **Owner / Member** roles with email invitations so spouses/household members share one library card dashboard under separate logins.
+  - **Defense-in-Depth Isolation:** EF Core Global Query Filters on every family-owned table, per-family HKDF-derived AES-256-GCM AEAD encryption keys (`v2:`), tenant-scoped card HMAC hashes, and tenant-namespaced Redis dashboard cache keys (`dashboard:v2:{familyId}:{date}`).
+  - **Privacy & Auditability:** Immutable security audit log, JSON family data export (never exposes PINs/passwords), and self-serve account/family deletion.
 - **Encryption in Transit & at Rest (Zero PII in Git):**
-  - **First and Last Name**, **Library card number**, and **PIN** are all encrypted at rest with **AES-256-GCM** using per-value random 96-bit nonces and HKDF-SHA256 derived subkeys (`v1:<nonce>:<tag>:<ciphertext>`).
-  - Duplicate card detection uses a keyed **HMAC-SHA256** hash so plaintext card numbers are never queried or stored unencrypted.
-  - API responses only return masked card numbers (`••••5678`) and never expose encrypted full names or PINs.
-  - Optional **Household Passphrase** cookie gate protects the web UI and API in production, with cookie signing keys persisted on a Docker volume so iPhone sessions stay signed in across container updates.
+  - **First and Last Name**, **Library card number**, **PIN**, and **TOTP MFA secrets** are encrypted at rest with **AES-256-GCM** using per-family/per-user HKDF-SHA256 derived subkeys, AEAD Associated Data, and random 96-bit nonces (`v2:<nonce>:<tag>:<ciphertext>`).
+  - Duplicate card detection uses a family-scoped keyed **HMAC-SHA256** hash so plaintext card numbers are never stored or correlated across families.
+  - API responses only return masked card numbers (`••••5678`) and never expose encrypted full names, PINs, or TOTP secrets, and set `Cache-Control: no-store`.
+  - Session cookies enforce `HttpOnly`, `SameSite=Lax`, `Secure=Always` in production, Security Stamp validation (immediate cross-device revocation on password change or MFA toggle), and CSRF origin guards.
   - `.gitignore` excludes `.env`, local settings, SQLite dev files, certificates, and scratch notes so no personal information enters Git.
 - **iPhone "App" Experience (PWA) & Subdirectory Hosting (`/book-look`):**
   - Mobile-first UI with iOS safe-area bottom navigation, automatic light/dark mode, custom Apple Touch Icons (`180×180`, `192×192`, `512×512`), dynamic `manifest.webmanifest`, and an offline-capable Service Worker (`sw.js`).
@@ -90,9 +96,10 @@ Both Kitchener Public Library (`kpl-kitch.ca.iiivega.com`) and Waterloo Public L
 
 ### Security & Caching Decisions
 
-- **Encryption at Rest (`AesGcmCredentialProtector`):** Master key (`BOOKLOOK_ENCRYPTION_KEY`, 32 random bytes Base64-encoded) is split via **HKDF-SHA256** into two domain-separated 256-bit keys (AES-256-GCM encryption + HMAC-SHA256 card hashing). Each encryption uses a fresh 96-bit CSPRNG nonce and 128-bit GCM auth tag. Production startup **fails fast** if `BOOKLOOK_ENCRYPTION_KEY` is missing or invalid.
-- **Encryption in Transit:** Nginx terminates TLS for `https://globalaudience.ca/book-look`, forwards `X-Forwarded-Proto: https`, and proxies only to loopback `127.0.0.1:8086`. Production auth cookies enforce `HttpOnly`, `SameSite=Lax`, and `Secure=Always`, alongside HSTS and standard security headers.
-- **Redis Caching (`RedisDashboardCache`):** Caches the aggregated `DashboardResponse` under a date-scoped key (`booklook:dashboard:v1:YYYY-MM-DD`, default TTL: 24 hours) via `IDistributedCache` so relative due-date labels roll over automatically at midnight while keeping reads fast all day. Every member, sync, renewal, or feedback write immediately invalidates the cache (and tapping **Sync All** rebuilds it on demand). Responses include an `X-Cache: HIT / MISS` header. If Redis is unavailable or omitted in lightweight dev/test setups, Book Look logs a warning and falls back gracefully without failing requests.
+- **Encryption at Rest (`AesGcmCredentialProtector`):** Master key (`BOOKLOOK_ENCRYPTION_KEY`, 32 random bytes Base64-encoded) derives per-tenant and per-field 256-bit subkeys via **HKDF-SHA256** and binds each ciphertext to its tenant/field context via AES-256-GCM AEAD Associated Data (`v2:<nonce>:<tag>:<ciphertext>`). Each encryption uses a fresh 96-bit CSPRNG nonce and 128-bit GCM auth tag. Production startup **fails fast** if `BOOKLOOK_ENCRYPTION_KEY` is missing or invalid.
+- **Multi-Tenant Isolation:** EF Core Global Query Filters enforce `FamilyId` scoping across `household_members`, `checkout_records`, `hold_records`, `family_invitations`, and `security_audit_events`. Shared `catalog_items` queries strictly project and aggregate only the authenticated family's checkouts and ratings.
+- **Authentication, MFA & Encryption in Transit:** Passwords use **PBKDF2-HMAC-SHA512** (210,000 iterations, 128-bit random salt, constant-time compare). MFA uses **RFC 6238 TOTP** with an isolated 5-minute `booklook.mfa` challenge cookie, replay tracking, and 8 single-use HMAC-hashed recovery codes. Changing a password or toggling MFA rotates the user's `SecurityStamp`, revoking all other active cookies immediately.
+- **Redis Caching (`RedisDashboardCache`):** Caches each family's `DashboardResponse` under a tenant- and date-scoped key (`booklook:dashboard:v2:{familyId}:{YYYY-MM-DD}`, default TTL: 24 hours) via `IDistributedCache` so cached data never crosses family boundaries. Every member, sync, renewal, settings, or feedback write immediately invalidates that family's cache. Responses include `X-Cache: HIT / MISS` and `Cache-Control: no-store`.
 
 ### REST API Overview
 
@@ -101,16 +108,19 @@ Full OpenAPI 3.2 specification is served at `/openapi/v1.json` (or `/book-look/o
 | Method & Route | Description |
 |---|---|
 | `GET /health/live`, `GET /health/ready` | `[ShortCircuit]` liveness probe and DB readiness check |
-| `GET /api/auth/status`, `POST /api/auth/login`, `POST /api/auth/logout` | Household passphrase cookie authentication |
+| `GET /api/auth/status`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout` | Email + password registration, login, and session management |
+| `POST /api/auth/verify-email`, `POST /api/auth/change-password` | Email verification and password rotation (revokes other sessions) |
+| `POST /api/auth/mfa/setup`, `POST /api/auth/mfa/confirm`, `POST /api/auth/mfa/verify`, `POST /api/auth/mfa/disable`, `POST /api/auth/mfa/recovery-codes/regenerate` | TOTP MFA enrollment (with offline SVG QR code), 2nd-factor verification, and single-use recovery codes |
+| `GET /api/account`, `PUT /api/account/family`, `POST/DELETE /api/account/invitations`, `GET /api/account/export`, `POST /api/account/delete` | Family workspace settings, member invitations, security audit log, JSON export, and account/family erasure |
 | `GET /api/dashboard` | Aggregated family dashboard (`?refresh=true` bypasses Redis cache) |
-| `GET/POST /api/members`, `PUT/DELETE /api/members/{id}` | Manage household KPL/WPL library cards (encrypted at rest) |
-| `POST /api/members/{id}/sync`, `POST /api/members/sync-all` | Trigger on-demand sync for one card or all active cards |
+| `GET/POST /api/members`, `PUT/DELETE /api/members/{id}` | Manage family KPL/WPL library cards (encrypted at rest per family) |
+| `POST /api/members/{id}/sync`, `POST /api/members/sync-all` | Trigger on-demand sync for one card or all active family cards |
 | `GET /api/checkouts` | Filterable active & historical checkouts (`status`, `library`, `memberId`, `wasReadOrUsed`, `search`) |
 | `POST /api/checkouts/{id}/renew` | Renew a single eligible item (`409 Conflict` if held by others, past due, or at renewal limit) |
 | `POST /api/checkouts/renew-almost-due` | Batch-renew eligible almost-due items (optional `?library=Kpl\|Wpl`) |
 | `PUT /api/checkouts/{id}/feedback` | Record `wasReadOrUsed` (`true`/`false`/`null`), `rating` (`1–5` or `null`/N/A), and `notes` |
 | `GET /api/holds` | Active patron holds (optional `?library=Kpl\|Wpl&readyOnly=true`) |
-| `GET /api/catalog` | All persisted KPL & WPL catalog items with checkout counts and average household ratings |
+| `GET /api/catalog` | Persisted KPL & WPL catalog items borrowed/held by your family with family-only checkout counts and ratings |
 
 ---
 
@@ -123,13 +133,17 @@ Full OpenAPI 3.2 specification is served at `/openapi/v1.json` (or `/book-look/o
 
 ### Option A: Zero-Dependency Quick Start (SQLite + Demo KPL/WPL Providers)
 
-`launchSettings.json` sets `ASPNETCORE_ENVIRONMENT=Development`, which loads `appsettings.Development.json` (local SQLite `booklook-dev.db` + synthetic Demo KPL/WPL data so anyone evaluating the project can try it without real library cards):
+`launchSettings.json` sets `ASPNETCORE_ENVIRONMENT=Development`, which loads `appsettings.Development.json` (local SQLite `booklook-saas-dev.db` + synthetic Demo KPL/WPL data so you can test multi-family accounts, TOTP MFA, invitations, and renewals without real library cards or an SMTP server):
 
 ```bash
 dotnet run --project src/BookLook.Web
 ```
 
-Open **`http://localhost:5085`** in your browser, go to **Cards → + Add Card**, and add a KPL and WPL card to explore demo checkouts, holds ready for pickup, renewals, hold blocks, and 5-star/N/A ratings.
+Open **`http://localhost:5085`** in your browser:
+1. Click **Create Family**, register your family workspace with an email and 12+ character password, and click **Verify Email Now** in the local dev banner.
+2. Go to **Cards → + Add Card** and add KPL/WPL cards to explore demo checkouts, holds ready for pickup, renewals, and 5-star/N/A ratings.
+3. Open **Account** (bottom tab) → **Enable Authenticator App (MFA)** and scan the offline QR code with Apple Passwords, 1Password, or Google Authenticator, confirm the 6-digit code, save your 8 recovery codes, then sign out and sign back in to test MFA.
+4. Invite a partner under **Account → Invite a Family Member** and open the generated local dev invite link in an Incognito window to join the same family workspace — or register a second family in another Incognito window to confirm complete tenant isolation!
 
 ### Option B: Test Locally Against the Live KPL & WPL Catalogues
 
@@ -180,9 +194,9 @@ BOOKLOOK_PATH_BASE=/book-look dotnet run --project src/BookLook.Web
 dotnet test BookLook.slnx
 ```
 
-Runs **34 automated tests**:
-- **`BookLook.UnitTests` (29 tests):** C# 15 `CheckoutUrgency` closed hierarchy, renewal eligibility & hold/past-due rules, read/used & 1–5/N/A rating invariants, AES-256-GCM encryption & tamper detection, III CAS form parsing, Vega checkouts/holds/profile/renewal JSON parsing, and checkout return/auto-renew sync reconciliation.
-- **`BookLook.IntegrationTests` (5 tests):** Full ASP.NET Core 11 `WebApplicationFactory<Program>` tests verifying OpenAPI 3.2, `[ShortCircuit]` health checks, AES-256-GCM encryption of full name/card/PIN at rest in the database, async duplicate-card & feedback validation, KPL/WPL sync, holds ready for pickup (`/api/holds`), single & batch renewals (`200 OK` vs `409 Conflict` for holds and past-due), `/book-look` subdirectory PWA/API hosting, and household passphrase cookie authentication.
+Runs **48 automated tests**:
+- **`BookLook.UnitTests` (40 tests):** C# 15 `CheckoutUrgency` closed hierarchy, renewal eligibility & hold/past-due rules, read/used & 1–5/N/A rating invariants, PBKDF2-HMAC-SHA512 password hashing, RFC 6238 TOTP test vectors & clock-skew tolerance, ISO/IEC 18004 SVG QR code generation, v2 per-family AES-256-GCM AEAD encryption & tamper detection, III CAS form parsing, Vega JSON parsing, and checkout return/auto-renew sync reconciliation.
+- **`BookLook.IntegrationTests` (8 tests):** Full ASP.NET Core 11 `WebApplicationFactory<Program>` tests verifying OpenAPI 3.2, `[ShortCircuit]` health checks, per-family `v2:` AEAD encryption at rest, strict multi-tenant data & cache isolation across two families, full TOTP MFA + anti-replay + single-use recovery code lifecycle, account lockout & `SecurityStamp` cross-device session revocation, family invitations + JSON data export + family erasure, KPL/WPL sync & renewals, and `/book-look` subdirectory PWA/API hosting.
 
 ### Real PostgreSQL 17 Integration Tests (Testcontainers)
 
@@ -214,8 +228,8 @@ openssl rand -base64 32
 Set these values in `.env`:
 - `POSTGRES_PASSWORD`: strong random database password
 - `REDIS_PASSWORD`: strong random Redis password
-- `BOOKLOOK_ENCRYPTION_KEY`: 32-byte Base64 output from `openssl rand -base64 32` (**back this up in a password manager**—losing it makes stored encrypted library cards unreadable)
-- `BOOKLOOK_HOUSEHOLD_PASSPHRASE`: family passphrase to unlock the web app
+- `BOOKLOOK_ENCRYPTION_KEY`: 32-byte Base64 output from `openssl rand -base64 32` (**back this up in a password manager / KMS**—losing it makes stored encrypted library cards and MFA secrets unreadable)
+- `BOOKLOOK_REQUIRE_EMAIL_VERIFICATION`: set to `true` once a production `IEmailSender` (Resend, Postmark, or SES) is configured
 - `BOOKLOOK_PATH_BASE=/book-look`
 - `BOOKLOOK_USE_DEMO_PROVIDERS=false`
 - `BOOKLOOK_HOST_PORT=8086` (bound only to `127.0.0.1` so Nginx handles TLS termination without conflicting with other apps on the same host)
@@ -244,7 +258,7 @@ sudo nginx -t && sudo systemctl reload nginx
 ### 4. Install on iPhone
 
 1. Open Safari on iPhone and navigate to `https://globalaudience.ca/book-look/`.
-2. Unlock once with your household passphrase (sessions persist for 30 days via the `booklook_dataprotection` volume).
+2. Sign in with your family email, password, and MFA code (sessions persist for 14 days via the `booklook_dataprotection` volume).
 3. Tap **Share → Add to Home Screen → Add**.
 4. Launch **Book Look** directly from the iPhone Home Screen!
 

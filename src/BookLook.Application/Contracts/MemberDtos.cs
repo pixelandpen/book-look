@@ -37,18 +37,24 @@ public sealed class CreateMemberRequest : IAsyncValidatableObject
         ValidationContext validationContext,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        var tenantContext = validationContext.GetRequiredService<ITenantContext>();
+        if (tenantContext.FamilyId is not { } familyId)
+        {
+            yield break;
+        }
+
         var dbContext = validationContext.GetRequiredService<IBookLookDbContext>();
         var protector = validationContext.GetRequiredService<ICredentialProtector>();
 
-        var hash = protector.ComputeCardHash(LibrarySystem, CardNumber);
+        var hash = protector.ComputeCardHash(familyId, LibrarySystem, CardNumber);
         var exists = await dbContext.HouseholdMembers
             .AsNoTracking()
-            .AnyAsync(m => m.CardNumberHash == hash, cancellationToken);
+            .AnyAsync(m => m.FamilyId == familyId && m.CardNumberHash == hash, cancellationToken);
 
         if (exists)
         {
             yield return new ValidationResult(
-                $"This library card is already registered for {LibrarySystem.DisplayName()}.",
+                $"This library card is already registered in your family for {LibrarySystem.DisplayName()}.",
                 [nameof(CardNumber)]);
         }
     }

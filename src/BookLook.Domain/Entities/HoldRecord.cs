@@ -10,6 +10,10 @@ public sealed class HoldRecord
 {
     public Guid Id { get; set; } = Guid.CreateVersion7();
 
+    public Guid FamilyId { get; set; }
+
+    public Family Family { get; set; } = null!;
+
     public Guid HouseholdMemberId { get; set; }
 
     public HouseholdMember HouseholdMember { get; set; } = null!;

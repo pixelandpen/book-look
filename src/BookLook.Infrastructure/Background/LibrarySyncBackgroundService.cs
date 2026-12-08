@@ -1,5 +1,7 @@
+using BookLook.Application.Abstractions;
 using BookLook.Application.Options;
 using BookLook.Application.Services;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -8,7 +10,8 @@ using Microsoft.Extensions.Options;
 namespace BookLook.Infrastructure.Background;
 
 /// <summary>
-/// Periodically syncs all active household library cards against KPL and WPL.
+/// Periodically syncs active library cards across all registered families,
+/// running each family inside its own isolated <see cref="TenantContext"/> scope.
 /// </summary>
 public sealed class LibrarySyncBackgroundService(
     IServiceScopeFactory scopeFactory,
@@ -32,15 +35,41 @@ public sealed class LibrarySyncBackgroundService(
         {
             try
             {
-                await using var scope = scopeFactory.CreateAsyncScope();
-                var syncService = scope.ServiceProvider.GetRequiredService<LibrarySyncService>();
-                var summary = await syncService.SyncAllActiveMembersAsync(stoppingToken);
+                List<Guid> familyIds;
+                await using (var listScope = scopeFactory.CreateAsyncScope())
+                {
+                    var db = listScope.ServiceProvider.GetRequiredService<IBookLookDbContext>();
+                    familyIds = await db.Families
+                        .AsNoTracking()
+                        .OrderBy(f => f.Id)
+                        .Select(f => f.Id)
+                        .ToListAsync(stoppingToken);
+                }
+
+                var totalMembers = 0;
+                var totalSucceeded = 0;
+                var totalFailed = 0;
+
+                foreach (var familyId in familyIds)
+                {
+                    await using var tenantScope = scopeFactory.CreateAsyncScope();
+                    var tenantContext = tenantScope.ServiceProvider.GetRequiredService<TenantContext>();
+                    tenantContext.SetFamilyScope(familyId);
+
+                    var syncService = tenantScope.ServiceProvider.GetRequiredService<LibrarySyncService>();
+                    var summary = await syncService.SyncAllActiveMembersAsync(stoppingToken);
+
+                    totalMembers += summary.TotalMembers;
+                    totalSucceeded += summary.SucceededCount;
+                    totalFailed += summary.FailedCount;
+                }
 
                 logger.LogInformation(
-                    "Scheduled library sync completed: {Succeeded}/{Total} succeeded, {Failed} failed.",
-                    summary.SucceededCount,
-                    summary.TotalMembers,
-                    summary.FailedCount);
+                    "Scheduled multi-tenant library sync completed across {Families} families: {Succeeded}/{Total} succeeded, {Failed} failed.",
+                    familyIds.Count,
+                    totalSucceeded,
+                    totalMembers,
+                    totalFailed);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

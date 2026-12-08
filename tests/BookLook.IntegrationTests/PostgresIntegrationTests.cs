@@ -36,13 +36,22 @@ public sealed class PostgresIntegrationTests
         await db.Database.EnsureCreatedAsync();
 
         var now = DateTimeOffset.UtcNow;
+        var family = new Family
+        {
+            Name = "Postgres Test Family",
+            AlmostDueThresholdDays = 3,
+            CreatedAt = now
+        };
+        db.Families.Add(family);
+
         var member = new HouseholdMember
         {
+            Family = family,
             DisplayName = "Postgres Test Member",
             LibrarySystem = LibrarySystem.Kpl,
-            EncryptedFullName = "v1:test:tag:name",
-            EncryptedCardNumber = "v1:test:tag:card",
-            EncryptedPassword = "v1:test:tag:pass",
+            EncryptedFullName = "v2:test:tag:name",
+            EncryptedCardNumber = "v2:test:tag:card",
+            EncryptedPassword = "v2:test:tag:pass",
             CardNumberHash = "hash-pg-1",
             MaskedCardNumber = "••••1234",
             CreatedAt = now
@@ -60,6 +69,7 @@ public sealed class PostgresIntegrationTests
 
         var checkout = new CheckoutRecord
         {
+            Family = family,
             HouseholdMember = member,
             CatalogItem = item,
             ExternalCheckoutId = "pg-chk-1",

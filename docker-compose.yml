@@ -30,6 +30,21 @@ services:
     networks:
       - booklook_internal
 
+  # Optional private catch-all inbox (enable with: docker compose --profile mailpit up -d)
+  # Bound ONLY to loopback 127.0.0.1:8025 — inspect via SSH tunnel: ssh -L 8025:127.0.0.1:8025 user@host
+  mailpit:
+    image: axllent/mailpit:latest
+    profiles: ["mailpit"]
+    restart: unless-stopped
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    volumes:
+      - booklook_mailpit:/data
+    ports:
+      - "127.0.0.1:8025:8025"
+    networks:
+      - booklook_internal
+
   web:
     build:
       context: .
@@ -46,15 +61,25 @@ services:
       ConnectionStrings__Redis: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
       BOOKLOOK_ENCRYPTION_KEY: ${BOOKLOOK_ENCRYPTION_KEY:?Set BOOKLOOK_ENCRYPTION_KEY in .env}
       BOOKLOOK_PATH_BASE: ${BOOKLOOK_PATH_BASE:-/book-look}
+      BOOKLOOK_PUBLIC_BASE_URL: ${BOOKLOOK_PUBLIC_BASE_URL:-https://globalaudience.ca/book-look}
       BOOKLOOK_USE_DEMO_PROVIDERS: ${BOOKLOOK_USE_DEMO_PROVIDERS:-false}
       BOOKLOOK_REQUIRE_EMAIL_VERIFICATION: ${BOOKLOOK_REQUIRE_EMAIL_VERIFICATION:-false}
       BOOKLOOK_ALMOST_DUE_DAYS: ${BOOKLOOK_ALMOST_DUE_DAYS:-3}
       BOOKLOOK_SYNC_INTERVAL_MINUTES: ${BOOKLOOK_SYNC_INTERVAL_MINUTES:-60}
+      # Outbound email: set RESEND_API_KEY (recommended) OR SMTP_HOST (e.g. "mailpit" with --profile mailpit)
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      BOOKLOOK_EMAIL_FROM: ${BOOKLOOK_EMAIL_FROM:-Book Look <noreply@mail.globalaudience.ca>}
+      BOOKLOOK_EMAIL_REPLY_TO: ${BOOKLOOK_EMAIL_REPLY_TO:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_USE_SSL: ${SMTP_USE_SSL:-false}
     volumes:
       # Persist ASP.NET Core cookie signing keys across container rebuilds so family sessions stay logged in
       - booklook_dataprotection:/home/app/.aspnet/DataProtection-Keys
     ports:
-      # Bind only to loopback so Nginx on the host handles TLS termination at https://globalaudience.ca/book-look
+      # Bind only to loopback so Apache/Nginx on the host handles TLS termination at https://globalaudience.ca/book-look
       - "127.0.0.1:${BOOKLOOK_HOST_PORT:-8086}:8080"
     networks:
       - booklook_internal
@@ -63,6 +88,7 @@ volumes:
   booklook_pgdata:
   booklook_redis:
   booklook_dataprotection:
+  booklook_mailpit:
 
 networks:
   booklook_internal:

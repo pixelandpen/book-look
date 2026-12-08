@@ -42,7 +42,36 @@ public sealed class BookLookOptions
 
     /// <summary>
     /// When true, blocks full sign-in until the user verifies their email address via the verification link.
-    /// Defaults to false for easy local testing without an SMTP server; enable in production with a transactional email provider.
+    /// Defaults to false for easy local testing without an SMTP server; enable in production with Resend or SMTP.
     /// </summary>
     public bool RequireEmailVerification { get; set; }
+
+    /// <summary>
+    /// Public base URL (including PathBase, e.g. "https://globalaudience.ca/book-look" or "http://localhost:5085")
+    /// used to construct clickable verification, invitation, and password-reset links in outbound emails.
+    /// </summary>
+    public string PublicBaseUrl { get; set; } = "http://localhost:5085";
+
+    /// <summary>Outbound "From" header for transactional emails (e.g. "Book Look &lt;noreply@mail.globalaudience.ca&gt;").</summary>
+    public string EmailFrom { get; set; } = "Book Look <noreply@booklook.local>";
+
+    /// <summary>Optional "Reply-To" address (configured via BOOKLOOK_EMAIL_REPLY_TO in .env; never committed to Git).</summary>
+    public string? EmailReplyTo { get; set; }
+
+    /// <summary>Resend API key (RESEND_API_KEY). When set, outbound emails are sent via the Resend HTTPS API.</summary>
+    public string? ResendApiKey { get; set; }
+
+    /// <summary>Resend API base URL (defaults to https://api.resend.com).</summary>
+    public string ResendApiBaseUrl { get; set; } = "https://api.resend.com";
+
+    /// <summary>SMTP host (SMTP_HOST, e.g. "localhost" or "mailpit" for Mailpit). Used when RESEND_API_KEY is not set.</summary>
+    public string? SmtpHost { get; set; }
+
+    public int SmtpPort { get; set; } = 1025;
+
+    public string? SmtpUsername { get; set; }
+
+    public string? SmtpPassword { get; set; }
+
+    public bool SmtpUseSsl { get; set; }
 }

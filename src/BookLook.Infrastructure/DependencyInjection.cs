@@ -71,7 +71,24 @@ public static class DependencyInjection
         services.AddSingleton<ICredentialProtector, AesGcmCredentialProtector>();
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
         services.AddSingleton<ITotpService, TotpService>();
-        services.AddSingleton<IEmailSender, DevConsoleEmailSender>();
+        services.AddHttpClient<ResendEmailSender>();
+        services.AddSingleton<SmtpEmailSender>();
+        services.AddSingleton<DevConsoleEmailSender>();
+        services.AddTransient<IEmailSender>(sp =>
+        {
+            var opts = sp.GetRequiredService<IOptions<BookLookOptions>>().Value;
+            if (!string.IsNullOrWhiteSpace(opts.ResendApiKey))
+            {
+                return sp.GetRequiredService<ResendEmailSender>();
+            }
+
+            if (!string.IsNullOrWhiteSpace(opts.SmtpHost))
+            {
+                return sp.GetRequiredService<SmtpEmailSender>();
+            }
+
+            return sp.GetRequiredService<DevConsoleEmailSender>();
+        });
         services.AddSingleton<IDashboardCache, RedisDashboardCache>();
 
         services.AddSingleton<ILibraryCatalogClientFactory>(sp =>

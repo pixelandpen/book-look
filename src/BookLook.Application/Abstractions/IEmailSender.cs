@@ -18,4 +18,10 @@ public interface IEmailSender
         string inviterName,
         string inviteToken,
         CancellationToken cancellationToken = default);
+
+    Task SendPasswordResetAsync(
+        string toEmail,
+        string displayName,
+        string resetToken,
+        CancellationToken cancellationToken = default);
 }

@@ -99,6 +99,25 @@ public sealed class ChangePasswordRequest
     public required string NewPassword { get; init; }
 }
 
+public sealed class ForgotPasswordRequest
+{
+    [Required(ErrorMessage = "Email address is required.")]
+    [EmailAddress(ErrorMessage = "Please enter a valid email address.")]
+    [StringLength(254)]
+    public required string Email { get; init; }
+}
+
+public sealed class ResetPasswordRequest
+{
+    [Required(ErrorMessage = "Password reset token is required.")]
+    [StringLength(128, MinimumLength = 8)]
+    public required string Token { get; init; }
+
+    [Required(ErrorMessage = "New password is required.")]
+    [StringLength(128, MinimumLength = 12, ErrorMessage = "New password must be at least 12 characters long.")]
+    public required string NewPassword { get; init; }
+}
+
 public sealed class CreateInvitationRequest
 {
     [Required(ErrorMessage = "Email address is required.")]

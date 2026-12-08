@@ -210,6 +210,48 @@ public static class AuthEndpoints
         .AllowAnonymous()
         .WithName("Logout");
 
+        group.MapPost("/forgot-password", async (
+            ForgotPasswordRequest request,
+            AuthService authService,
+            HttpContext httpContext,
+            IHostEnvironment env,
+            CancellationToken ct) =>
+        {
+            var ip = httpContext.Connection.RemoteIpAddress?.ToString();
+            var exposeDevToken = env.IsDevelopment() || env.IsEnvironment("Testing");
+            var devToken = await authService.RequestPasswordResetAsync(request.Email, ip, exposeDevToken, ct);
+
+            // Always return identical 200 OK response to prevent email enumeration
+            return Results.Ok(new
+            {
+                message = "If an account exists for that email address, a password reset link has been sent.",
+                devResetToken = devToken
+            });
+        })
+        .AllowAnonymous()
+        .RequireRateLimiting("auth-strict")
+        .WithName("ForgotPassword");
+
+        group.MapPost("/reset-password", async (
+            ResetPasswordRequest request,
+            AuthService authService,
+            HttpContext httpContext,
+            CancellationToken ct) =>
+        {
+            var ip = httpContext.Connection.RemoteIpAddress?.ToString();
+            var outcome = await authService.ResetPasswordAsync(request, ip, ct);
+
+            return outcome switch
+            {
+                PasswordResetSucceeded ok => await ClearCookiesAfterResetAsync(httpContext, ok.Email),
+                PasswordResetTokenInvalid invalid => Results.BadRequest(new { error = invalid.Message }),
+                WeakPassword weak => Results.BadRequest(new { error = weak.Message })
+            };
+        })
+        .AllowAnonymous()
+        .RequireRateLimiting("auth-strict")
+        .WithName("ResetPassword");
+
         // --- Authenticated MFA & Password Management ---
 
         group.MapPost("/mfa/setup", async (
@@ -397,6 +439,13 @@ public static class AuthEndpoints
         return await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync(
             db.Users.Where(u => u.Id == userId).Select(u => u.SecurityStamp),
             ct);
+    }
+
+    private static async Task<IResult> ClearCookiesAfterResetAsync(HttpContext httpContext, string email)
+    {
+        await httpContext.SignOutAsync(AuthSchemes.Session);
+        await httpContext.SignOutAsync(AuthSchemes.MfaPending);
+        return Results.Ok(new { passwordReset = true, email });
     }
 
     private static async Task<IResult> IssueMfaPendingCookieAsync(HttpContext httpContext, LoginMfaRequired mfa)

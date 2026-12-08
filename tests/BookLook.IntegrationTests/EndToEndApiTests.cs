@@ -550,4 +550,64 @@ public sealed class EndToEndApiTests
         var dashboardResp = await client.GetAsync("/book-look/api/dashboard");
         Assert.Equal(HttpStatusCode.OK, dashboardResp.StatusCode);
     }
+
+    [Fact]
+    public async Task PasswordResetFlow_IsAntiEnumeration_RevokesOldSessions_AndRejectsTokenReuse()
+    {
+        await using var factory = new BookLookWebFactory();
+        using var existingSessionClient = CreateCookieClient(factory);
+        using var anonClient = CreateCookieClient(factory);
+
+        await RegisterFamilyAsync(existingSessionClient, "resetme@family.test", "Old-Secret-Pass-2026!", "Taylor", "Reset Family");
+        Assert.Equal(HttpStatusCode.OK, (await existingSessionClient.GetAsync("/api/dashboard")).StatusCode);
+
+        // Unknown email still returns 200 OK with no token (anti-enumeration)
+        var unknownForgot = await anonClient.PostAsJsonAsync("/api/auth/forgot-password", new { email = "nobody@nowhere.test" });
+        Assert.Equal(HttpStatusCode.OK, unknownForgot.StatusCode);
+        var unknownJson = await unknownForgot.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal(JsonValueKind.Null, unknownJson.GetProperty("devResetToken").ValueKind);
+
+        // Known email returns 200 OK and dispatches reset token
+        var knownForgot = await anonClient.PostAsJsonAsync("/api/auth/forgot-password", new { email = "resetme@family.test" });
+        Assert.Equal(HttpStatusCode.OK, knownForgot.StatusCode);
+        var knownJson = await knownForgot.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        var resetToken = knownJson.GetProperty("devResetToken").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(resetToken));
+
+        // Weak password rejected
+        var weakReset = await anonClient.PostAsJsonAsync("/api/auth/reset-password", new
+        {
+            token = resetToken,
+            newPassword = "alllowercaseonly"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, weakReset.StatusCode);
+
+        // Strong password succeeds
+        var okReset = await anonClient.PostAsJsonAsync("/api/auth/reset-password", new
+        {
+            token = resetToken,
+            newPassword = "Brand-New-Secret-2026!"
+        });
+        Assert.Equal(HttpStatusCode.OK, okReset.StatusCode);
+
+        // Previous session cookie is immediately invalidated via SecurityStamp rotation
+        Assert.Equal(HttpStatusCode.Unauthorized, (await existingSessionClient.GetAsync("/api/dashboard")).StatusCode);
+
+        // Reusing the same reset token fails
+        var reuseReset = await anonClient.PostAsJsonAsync("/api/auth/reset-password", new
+        {
+            token = resetToken,
+            newPassword = "Another-Secret-2026!"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, reuseReset.StatusCode);
+
+        // Signing in with the new password succeeds
+        var loginNew = await anonClient.PostAsJsonAsync("/api/auth/login", new
+        {
+            email = "resetme@family.test",
+            password = "Brand-New-Secret-2026!"
+        });
+        Assert.Equal(HttpStatusCode.OK, loginNew.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await anonClient.GetAsync("/api/dashboard")).StatusCode);
+    }
 }

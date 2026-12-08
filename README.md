@@ -109,7 +109,7 @@ Full OpenAPI 3.2 specification is served at `/openapi/v1.json` (or `/book-look/o
 |---|---|
 | `GET /health/live`, `GET /health/ready` | `[ShortCircuit]` liveness probe and DB readiness check |
 | `GET /api/auth/status`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout` | Email + password registration, login, and session management |
-| `POST /api/auth/verify-email`, `POST /api/auth/change-password` | Email verification and password rotation (revokes other sessions) |
+| `POST /api/auth/verify-email`, `POST /api/auth/change-password`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password` | Email verification, password rotation, and single-use email password resets |
 | `POST /api/auth/mfa/setup`, `POST /api/auth/mfa/confirm`, `POST /api/auth/mfa/verify`, `POST /api/auth/mfa/disable`, `POST /api/auth/mfa/recovery-codes/regenerate` | TOTP MFA enrollment (with offline SVG QR code), 2nd-factor verification, and single-use recovery codes |
 | `GET /api/account`, `PUT /api/account/family`, `POST/DELETE /api/account/invitations`, `GET /api/account/export`, `POST /api/account/delete` | Family workspace settings, member invitations, security audit log, JSON export, and account/family erasure |
 | `GET /api/dashboard` | Aggregated family dashboard (`?refresh=true` bypasses Redis cache) |
@@ -160,22 +160,26 @@ rm -f src/BookLook.Web/booklook-dev.db
 BOOKLOOK_USE_DEMO_PROVIDERS=false dotnet run --project src/BookLook.Web
 ```
 
-### Option C: Full Local Stack with PostgreSQL 17 & Redis 7
+### Option C: Full Local Stack with PostgreSQL 17, Redis 7 & Mailpit
 
-Start PostgreSQL and Redis via Docker Compose:
+Start PostgreSQL, Redis, and **Mailpit** (local catch-all inbox at **`http://localhost:8025`**) via Docker Compose:
 
 ```bash
 docker compose -f docker-compose.dev.yml up -d
 ```
 
-Run Book Look against local PostgreSQL and Redis:
+Run Book Look against local PostgreSQL, Redis, and Mailpit:
 
 ```bash
 ConnectionStrings__Postgres="Host=localhost;Port=5432;Database=booklook;Username=booklook;Password=booklook_dev_password" \
 ConnectionStrings__Redis="localhost:6379,abortConnect=false" \
-BOOKLOOK_USE_DEMO_PROVIDERS=false \
+SMTP_HOST="localhost" \
+SMTP_PORT="1025" \
+BOOKLOOK_USE_DEMO_PROVIDERS=true \
 dotnet run --project src/BookLook.Web
 ```
+
+Open **`http://localhost:8025`** in another tab to inspect real HTML verification, family-invitation, and password-reset emails sent by Book Look!
 
 To test subdirectory hosting locally just like production (`https://globalaudience.ca/book-look`):
 
@@ -194,9 +198,9 @@ BOOKLOOK_PATH_BASE=/book-look dotnet run --project src/BookLook.Web
 dotnet test BookLook.slnx
 ```
 
-Runs **48 automated tests**:
-- **`BookLook.UnitTests` (40 tests):** C# 15 `CheckoutUrgency` closed hierarchy, renewal eligibility & hold/past-due rules, read/used & 1–5/N/A rating invariants, PBKDF2-HMAC-SHA512 password hashing, RFC 6238 TOTP test vectors & clock-skew tolerance, ISO/IEC 18004 SVG QR code generation, v2 per-family AES-256-GCM AEAD encryption & tamper detection, III CAS form parsing, Vega JSON parsing, and checkout return/auto-renew sync reconciliation.
-- **`BookLook.IntegrationTests` (8 tests):** Full ASP.NET Core 11 `WebApplicationFactory<Program>` tests verifying OpenAPI 3.2, `[ShortCircuit]` health checks, per-family `v2:` AEAD encryption at rest, strict multi-tenant data & cache isolation across two families, full TOTP MFA + anti-replay + single-use recovery code lifecycle, account lockout & `SecurityStamp` cross-device session revocation, family invitations + JSON data export + family erasure, KPL/WPL sync & renewals, and `/book-look` subdirectory PWA/API hosting.
+Runs **52 automated tests**:
+- **`BookLook.UnitTests` (43 tests):** C# 15 `CheckoutUrgency` closed hierarchy, renewal eligibility & hold/past-due rules, read/used & 1–5/N/A rating invariants, PBKDF2-HMAC-SHA512 password hashing, RFC 6238 TOTP test vectors & clock-skew tolerance, ISO/IEC 18004 SVG QR code generation, v2 per-family AES-256-GCM AEAD encryption & tamper detection, Resend email payload & HTML template escaping, III CAS form parsing, Vega JSON parsing, and checkout return/auto-renew sync reconciliation.
+- **`BookLook.IntegrationTests` (9 tests):** Full ASP.NET Core 11 `WebApplicationFactory<Program>` tests verifying OpenAPI 3.2, `[ShortCircuit]` health checks, per-family `v2:` AEAD encryption at rest, strict multi-tenant data & cache isolation across two families, full TOTP MFA + anti-replay + single-use recovery code lifecycle, account lockout & `SecurityStamp` cross-device session revocation, forgot/reset password flow (anti-enumeration & token reuse rejection), family invitations + JSON data export + family erasure, KPL/WPL sync & renewals, and `/book-look` subdirectory PWA/API hosting.
 
 ### Real PostgreSQL 17 Integration Tests (Testcontainers)
 
@@ -229,7 +233,12 @@ Set these values in `.env`:
 - `POSTGRES_PASSWORD`: strong random database password
 - `REDIS_PASSWORD`: strong random Redis password
 - `BOOKLOOK_ENCRYPTION_KEY`: 32-byte Base64 output from `openssl rand -base64 32` (**back this up in a password manager / KMS**—losing it makes stored encrypted library cards and MFA secrets unreadable)
-- `BOOKLOOK_REQUIRE_EMAIL_VERIFICATION`: set to `true` once a production `IEmailSender` (Resend, Postmark, or SES) is configured
+- `BOOKLOOK_PUBLIC_BASE_URL=https://globalaudience.ca/book-look` (used for clickable verification, invite, and password-reset links)
+- **Outbound Email (Resend — recommended, free tier 3,000 emails/mo):**
+  - Verify a sending subdomain like `mail.globalaudience.ca` in Resend DNS (no paid mailbox needed).
+  - Set `RESEND_API_KEY`, `BOOKLOOK_EMAIL_FROM="Book Look <noreply@mail.globalaudience.ca>"`, and `BOOKLOOK_EMAIL_REPLY_TO` (your personal inbox, kept strictly in `.env`).
+  - Optionally set `BOOKLOOK_REQUIRE_EMAIL_VERIFICATION=true` once verified.
+- **Alternative (Private Mailpit Catch-All Inbox):** Leave `RESEND_API_KEY` blank, set `SMTP_HOST=mailpit` + `SMTP_PORT=1025`, start with `docker compose --profile mailpit up -d`, and view privately via SSH tunnel (`ssh -L 8025:127.0.0.1:8025 user@globalaudience.ca` → `http://localhost:8025`).
 - `BOOKLOOK_PATH_BASE=/book-look`
 - `BOOKLOOK_USE_DEMO_PROVIDERS=false`
 - `BOOKLOOK_HOST_PORT=8086` (bound only to `127.0.0.1` so Nginx handles TLS termination without conflicting with other apps on the same host)

@@ -1,5 +1,6 @@
-# Local development infrastructure (PostgreSQL 17 + Redis 7)
+# Local development infrastructure (PostgreSQL 17 + Redis 7 + Mailpit catch-all inbox)
 # Run: docker compose -f docker-compose.dev.yml up -d
+# Mailpit Web UI: http://localhost:8025 (set SMTP_HOST=localhost SMTP_PORT=1025 when running BookLook.Web)
 services:
   postgres:
     image: postgres:17-alpine
@@ -26,6 +27,12 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:1025:1025" # SMTP
+      - "127.0.0.1:8025:8025" # Web UI
 
 volumes:
   booklook_dev_pgdata:

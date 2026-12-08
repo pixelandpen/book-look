@@ -33,6 +33,10 @@ public sealed class AppUser
 
     public DateTimeOffset? EmailVerificationExpiresAt { get; set; }
 
+    public string? PasswordResetTokenHash { get; set; }
+
+    public DateTimeOffset? PasswordResetExpiresAt { get; set; }
+
     public bool MfaEnabled { get; set; }
 
     /// <summary>AES-256-GCM encrypted Base32 TOTP secret (bound to user ID via AEAD).</summary>

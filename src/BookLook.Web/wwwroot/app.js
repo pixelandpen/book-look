@@ -104,11 +104,13 @@ function updateDevVerifyBanner() {
 }
 
 function setAuthMode(mode) {
-  const isMfa = mode === "mfa";
-  $("auth-mode-tabs").classList.toggle("hidden", isMfa);
+  const hideTabs = mode === "mfa" || mode === "forgot" || mode === "reset";
+  $("auth-mode-tabs").classList.toggle("hidden", hideTabs);
   $("login-form").classList.toggle("hidden", mode !== "login");
   $("register-form").classList.toggle("hidden", mode !== "register");
-  $("mfa-form").classList.toggle("hidden", !isMfa);
+  $("mfa-form").classList.toggle("hidden", mode !== "mfa");
+  $("forgot-form").classList.toggle("hidden", mode !== "forgot");
+  $("reset-form").classList.toggle("hidden", mode !== "reset");
 
   document.querySelectorAll("#auth-mode-tabs .seg-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.authMode === mode);
@@ -117,12 +119,21 @@ function setAuthMode(mode) {
   $("login-error").classList.add("hidden");
   $("register-error").classList.add("hidden");
   $("mfa-error").classList.add("hidden");
+  $("forgot-error").classList.add("hidden");
+  $("forgot-result").classList.add("hidden");
+  $("reset-error").classList.add("hidden");
 
   if (mode === "mfa") {
     state.mfaUseRecovery = false;
     syncMfaChallengeUi();
     $("mfa-code").value = "";
     $("mfa-code").focus();
+  } else if (mode === "forgot") {
+    $("forgot-email").value = $("login-email").value || "";
+    $("forgot-email").focus();
+  } else if (mode === "reset") {
+    $("reset-password").value = "";
+    $("reset-password").focus();
   }
 }
 
@@ -139,16 +150,24 @@ function syncMfaChallengeUi() {
     : "Use a recovery code instead";
 }
 
-function applyInviteTokenFromUrl() {
+function applyUrlActionParams() {
   const params = new URLSearchParams(window.location.search);
   const invite = params.get("invite");
-  if (!invite) return false;
+  const reset = params.get("reset");
+  const verify = params.get("verify");
 
-  $("register-invite-token").value = invite;
-  $("invite-banner").classList.remove("hidden");
-  $("register-family-field").classList.add("hidden");
-  $("btn-register-submit").textContent = "Join Family Workspace";
-  return true;
+  if (invite) {
+    $("register-invite-token").value = invite;
+    $("invite-banner").classList.remove("hidden");
+    $("register-family-field").classList.add("hidden");
+    $("btn-register-submit").textContent = "Join Family Workspace";
+  }
+
+  if (reset) {
+    $("reset-token").value = reset;
+  }
+
+  return { hasInvite: Boolean(invite), resetToken: reset, verifyToken: verify };
 }
 
 // --- Formatting & Cards ---
@@ -729,6 +748,70 @@ function wireEvents() {
     }
   });
 
+  // Forgot / Reset Password flows
+  $("btn-show-forgot").addEventListener("click", () => setAuthMode("forgot"));
+  $("btn-forgot-back").addEventListener("click", () => setAuthMode("login"));
+  $("btn-reset-back").addEventListener("click", () => {
+    if (window.location.search.includes("reset=")) {
+      window.history.replaceState({}, "", `${BASE_PATH || "/"}`);
+    }
+    setAuthMode("login");
+  });
+
+  $("forgot-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("forgot-error").classList.add("hidden");
+    $("forgot-result").classList.add("hidden");
+    const btn = $("btn-forgot-submit");
+    btn.disabled = true;
+    try {
+      const res = await apiFetch("/api/auth/forgot-password", {
+        method: "POST",
+        body: JSON.stringify({ email: $("forgot-email").value })
+      });
+      if (res.devResetToken) {
+        const resetUrl = `${window.location.origin}${BASE_PATH || ""}/?reset=${encodeURIComponent(res.devResetToken)}`;
+        $("forgot-result").innerHTML = `${escapeHtml(res.message)}<br /><br /><strong>Local Dev Reset Link:</strong> <a href="${escapeHtml(resetUrl)}">Open Reset Form</a>`;
+      } else {
+        $("forgot-result").textContent = res.message;
+      }
+      $("forgot-result").classList.remove("hidden");
+    } catch (err) {
+      $("forgot-error").textContent = err.message;
+      $("forgot-error").classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $("reset-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("reset-error").classList.add("hidden");
+    const btn = $("btn-reset-submit");
+    btn.disabled = true;
+    try {
+      const res = await apiFetch("/api/auth/reset-password", {
+        method: "POST",
+        body: JSON.stringify({
+          token: $("reset-token").value,
+          newPassword: $("reset-password").value
+        })
+      });
+      $("reset-password").value = "";
+      $("login-email").value = res.email || "";
+      if (window.location.search.includes("reset=")) {
+        window.history.replaceState({}, "", `${BASE_PATH || "/"}`);
+      }
+      setAuthMode("login");
+      showToast("Password updated! Please sign in with your new password.");
+    } catch (err) {
+      $("reset-error").textContent = err.message;
+      $("reset-error").classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   // MFA Verification during Login
   $("btn-toggle-recovery").addEventListener("click", () => {
     state.mfaUseRecovery = !state.mfaUseRecovery;
@@ -1259,7 +1342,26 @@ async function init() {
     navigator.serviceWorker.register(apiUrl("/sw.js")).catch(() => {});
   }
 
-  const hasInviteInUrl = applyInviteTokenFromUrl();
+  const { hasInvite, resetToken, verifyToken } = applyUrlActionParams();
+
+  if (verifyToken) {
+    try {
+      await apiFetch("/api/auth/verify-email", {
+        method: "POST",
+        body: JSON.stringify({ token: verifyToken })
+      });
+      showToast("Email address verified!");
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      window.history.replaceState({}, "", `${BASE_PATH || "/"}`);
+    }
+  }
+
+  if (resetToken) {
+    showAuthGate("reset");
+    return;
+  }
 
   try {
     const auth = await apiFetch("/api/auth/status");
@@ -1274,9 +1376,9 @@ async function init() {
       return;
     }
 
-    showAuthGate(hasInviteInUrl ? "register" : "login");
+    showAuthGate(hasInvite ? "register" : "login");
   } catch (err) {
-    showAuthGate(hasInviteInUrl ? "register" : "login");
+    showAuthGate(hasInvite ? "register" : "login");
     showToast(err.message);
   }
 }

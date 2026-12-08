@@ -49,6 +49,51 @@ builder.Services.Configure<BookLookOptions>(options =>
     {
         options.RequireEmailVerification = requireEmail;
     }
+
+    if (Environment.GetEnvironmentVariable("BOOKLOOK_PUBLIC_BASE_URL") is { Length: > 0 } envPublicBase)
+    {
+        options.PublicBaseUrl = envPublicBase;
+    }
+
+    if (Environment.GetEnvironmentVariable("BOOKLOOK_EMAIL_FROM") is { Length: > 0 } envEmailFrom)
+    {
+        options.EmailFrom = envEmailFrom;
+    }
+
+    if (Environment.GetEnvironmentVariable("BOOKLOOK_EMAIL_REPLY_TO") is { Length: > 0 } envReplyTo)
+    {
+        options.EmailReplyTo = envReplyTo;
+    }
+
+    if (Environment.GetEnvironmentVariable("RESEND_API_KEY") is { Length: > 0 } envResendKey)
+    {
+        options.ResendApiKey = envResendKey;
+    }
+
+    if (Environment.GetEnvironmentVariable("SMTP_HOST") is { Length: > 0 } envSmtpHost)
+    {
+        options.SmtpHost = envSmtpHost;
+    }
+
+    if (int.TryParse(Environment.GetEnvironmentVariable("SMTP_PORT"), out var envSmtpPort))
+    {
+        options.SmtpPort = envSmtpPort;
+    }
+
+    if (Environment.GetEnvironmentVariable("SMTP_USERNAME") is { Length: > 0 } envSmtpUser)
+    {
+        options.SmtpUsername = envSmtpUser;
+    }
+
+    if (Environment.GetEnvironmentVariable("SMTP_PASSWORD") is { Length: > 0 } envSmtpPass)
+    {
+        options.SmtpPassword = envSmtpPass;
+    }
+
+    if (bool.TryParse(Environment.GetEnvironmentVariable("SMTP_USE_SSL"), out var envSmtpSsl))
+    {
+        options.SmtpUseSsl = envSmtpSsl;
+    }
 });
 
 // ASP.NET Core 11 built-in async validation + OpenAPI 3.2 + Zstandard response compression
@@ -362,7 +407,7 @@ app.MapGet("/sw.js", (HttpContext httpContext) =>
     var shellUrl = string.IsNullOrEmpty(basePath) ? "/" : $"{basePath}/";
 
     var sw = $$"""
-    const CACHE_NAME = 'booklook-shell-v3';
+    const CACHE_NAME = 'booklook-shell-v4';
     const BASE_PATH = '{{basePath}}';
     const SHELL_ASSETS = [
       '{{shellUrl}}',

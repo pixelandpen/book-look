@@ -118,6 +118,17 @@ public union PasswordChangeOutcome(
     InvalidCredentials,
     WeakPassword);
 
+// --- Password reset outcomes ---
+
+public sealed record class PasswordResetSucceeded(string Email);
+
+public sealed record class PasswordResetTokenInvalid(string Message);
+
+public union PasswordResetOutcome(
+    PasswordResetSucceeded,
+    PasswordResetTokenInvalid,
+    WeakPassword);
+
 // --- Email verification outcomes ---
 
 public sealed record class EmailVerifiedSucceeded(string Email);

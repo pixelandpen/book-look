@@ -51,6 +51,46 @@
         </label>
         <p id="login-error" class="form-error hidden"></p>
         <button type="submit" class="btn btn-primary btn-block" id="btn-login-submit">Sign In</button>
+        <div class="auth-links-row" style="justify-content:center;">
+          <button type="button" class="link-btn" id="btn-show-forgot">Forgot your password?</button>
+        </div>
+      </form>
+
+      <!-- Forgot Password Request Form -->
+      <form id="forgot-form" class="hidden">
+        <div class="banner banner-info" style="text-align:left; margin-bottom:14px;">
+          <strong>Reset Your Password</strong><br />
+          <span class="muted">Enter your email address and we'll send a single-use password reset link (valid for 1 hour).</span>
+        </div>
+        <label class="field">
+          <span>Email Address</span>
+          <input type="email" id="forgot-email" autocomplete="email" required maxlength="254" placeholder="you@example.com" />
+        </label>
+        <p id="forgot-error" class="form-error hidden"></p>
+        <div id="forgot-result" class="banner banner-info hidden" style="text-align:left;"></div>
+        <button type="submit" class="btn btn-primary btn-block" id="btn-forgot-submit">Send Reset Link</button>
+        <div class="auth-links-row" style="justify-content:center;">
+          <button type="button" class="link-btn" id="btn-forgot-back">Back to Sign In</button>
+        </div>
+      </form>
+
+      <!-- Reset Password Form (opened via /?reset=...) -->
+      <form id="reset-form" class="hidden">
+        <div class="banner banner-info" style="text-align:left; margin-bottom:14px;">
+          <strong>Choose a New Password</strong><br />
+          <span class="muted">Updating your password signs out all existing sessions automatically.</span>
+        </div>
+        <input type="hidden" id="reset-token" />
+        <label class="field">
+          <span>New Password</span>
+          <input type="password" id="reset-password" autocomplete="new-password" required minlength="12" maxlength="128" placeholder="At least 12 characters" />
+          <small class="hint">12+ characters with at least 3 of: lowercase, uppercase, numbers, symbols.</small>
+        </label>
+        <p id="reset-error" class="form-error hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block" id="btn-reset-submit">Set New Password</button>
+        <div class="auth-links-row" style="justify-content:center;">
+          <button type="button" class="link-btn" id="btn-reset-back">Back to Sign In</button>
+        </div>
       </form>
 
       <!-- Register / Join Family Form -->

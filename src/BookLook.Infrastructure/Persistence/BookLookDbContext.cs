@@ -80,6 +80,9 @@ public sealed class BookLookDbContext(
             entity.Property(u => u.EmailVerificationTokenHash)
                 .HasMaxLength(128);
 
+            entity.Property(u => u.PasswordResetTokenHash)
+                .HasMaxLength(128);
+
             entity.Property(u => u.EncryptedTotpSecret)
                 .HasMaxLength(512);
 

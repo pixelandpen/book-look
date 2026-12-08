@@ -594,6 +594,92 @@ public sealed class AuthService(
         return new PasswordChanged(user.SecurityStamp);
     }
 
+    /// <summary>
+    /// Initiates a password reset without revealing whether the email exists.
+    /// Generates a 256-bit single-use token (valid 1 hour), stores only its HMAC hash, and dispatches the email.
+    /// </summary>
+    public async Task<string?> RequestPasswordResetAsync(
+        string email,
+        string? ipAddress,
+        bool exposeDevToken,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedEmail = NormalizeEmail(email);
+        var user = await dbContext.Users
+            .FirstOrDefaultAsync(u => u.NormalizedEmail == normalizedEmail, cancellationToken);
+
+        if (user is null)
+        {
+            return null;
+        }
+
+        var now = timeProvider.GetUtcNow();
+        var rawToken = GenerateUrlSafeToken(32);
+        user.PasswordResetTokenHash = credentialProtector.ComputeTokenHash(rawToken, "password-reset");
+        user.PasswordResetExpiresAt = now.AddHours(1);
+
+        dbContext.SecurityAuditEvents.Add(new SecurityAuditEvent
+        {
+            FamilyId = user.FamilyId,
+            UserId = user.Id,
+            EventType = "auth.password_reset_requested",
+            Detail = $"Password reset link requested for {user.Email}.",
+            IpAddress = ipAddress,
+            CreatedAt = now
+        });
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+        await emailSender.SendPasswordResetAsync(user.Email, user.DisplayName, rawToken, cancellationToken);
+
+        return exposeDevToken ? rawToken : null;
+    }
+
+    public async Task<PasswordResetOutcome> ResetPasswordAsync(
+        ResetPasswordRequest request,
+        string? ipAddress,
+        CancellationToken cancellationToken = default)
+    {
+        var passwordError = ValidatePasswordStrength(request.NewPassword);
+        if (passwordError is not null)
+        {
+            return new WeakPassword(passwordError);
+        }
+
+        var now = timeProvider.GetUtcNow();
+        var tokenHash = credentialProtector.ComputeTokenHash(request.Token, "password-reset");
+
+        var user = await dbContext.Users
+            .FirstOrDefaultAsync(u => u.PasswordResetTokenHash == tokenHash, cancellationToken);
+
+        if (user is null ||
+            user.PasswordResetExpiresAt is null ||
+            user.PasswordResetExpiresAt <= now)
+        {
+            return new PasswordResetTokenInvalid("This password reset link is invalid or has expired.");
+        }
+
+        user.PasswordHash = passwordHasher.HashPassword(request.NewPassword);
+        user.PasswordResetTokenHash = null;
+        user.PasswordResetExpiresAt = null;
+        user.FailedLoginCount = 0;
+        user.LockoutEndsAt = null;
+        user.EmailVerified = true; // Proved control of the email inbox
+        user.SecurityStamp = GenerateSecurityStamp();
+
+        dbContext.SecurityAuditEvents.Add(new SecurityAuditEvent
+        {
+            FamilyId = user.FamilyId,
+            UserId = user.Id,
+            EventType = "auth.password_reset_completed",
+            Detail = "Password reset via email link; all previous sessions invalidated.",
+            IpAddress = ipAddress,
+            CreatedAt = now
+        });
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return new PasswordResetSucceeded(user.Email);
+    }
+
     public async Task<AuthenticatedUserDto?> ValidateSessionAsync(
         Guid userId,
         string securityStamp,

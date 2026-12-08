@@ -68,7 +68,7 @@ services:
       BOOKLOOK_SYNC_INTERVAL_MINUTES: ${BOOKLOOK_SYNC_INTERVAL_MINUTES:-60}
       # Outbound email: set RESEND_API_KEY (recommended) OR SMTP_HOST (e.g. "mailpit" with --profile mailpit)
       RESEND_API_KEY: ${RESEND_API_KEY:-}
-      BOOKLOOK_EMAIL_FROM: ${BOOKLOOK_EMAIL_FROM:-Book Look <noreply@mail.globalaudience.ca>}
+      BOOKLOOK_EMAIL_FROM: ${BOOKLOOK_EMAIL_FROM:-Book Look <noreply@globalaudience.ca>}
       BOOKLOOK_EMAIL_REPLY_TO: ${BOOKLOOK_EMAIL_REPLY_TO:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-1025}

@@ -736,6 +736,13 @@ function wireEvents() {
         window.history.replaceState({}, "", `${BASE_PATH || "/"}`);
       }
 
+      if (res.status === "verification_required") {
+        $("login-email").value = res.email || "";
+        setAuthMode("login");
+        showToast(res.message || "Check your email to verify your account before signing in.");
+        return;
+      }
+
       showAppShell(res.user);
       switchTab("dashboard");
       await loadDashboard(true);

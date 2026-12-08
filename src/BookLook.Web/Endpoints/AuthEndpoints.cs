@@ -1,10 +1,12 @@
 using System.Security.Claims;
 using BookLook.Application.Abstractions;
 using BookLook.Application.Contracts;
+using BookLook.Application.Options;
 using BookLook.Application.Services;
 using BookLook.Domain.Enums;
 using BookLook.Domain.Unions;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.Options;
 
 namespace BookLook.Web.Endpoints;
 
@@ -401,9 +403,21 @@ public static class AuthEndpoints
         RegistrationSucceeded ok,
         CancellationToken ct)
     {
+        var opts = httpContext.RequestServices.GetRequiredService<IOptions<BookLookOptions>>().Value;
+        if (opts.RequireEmailVerification && !ok.EmailVerified)
+        {
+            return Results.Created($"{httpContext.Request.PathBase.Value}/api/account", new
+            {
+                status = "verification_required",
+                email = ok.Email,
+                message = $"Account created! We sent a verification link to {ok.Email}. Click the link in your email before signing in.",
+                devVerificationToken = ok.DevVerificationToken
+            });
+        }
+
         // Reload SecurityStamp for cookie issuance
-        var dbUser = await authService.ValidateSessionAsync(ok.UserId, await GetSecurityStampAsync(httpContext, ok.UserId, ct), ct);
         var stamp = await GetSecurityStampAsync(httpContext, ok.UserId, ct);
+        var dbUser = await authService.ValidateSessionAsync(ok.UserId, stamp, ct);
 
         await SignInSessionCookieAsync(
             httpContext,

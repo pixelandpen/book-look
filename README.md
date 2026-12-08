@@ -214,40 +214,54 @@ BOOKLOOK_RUN_POSTGRES_TESTS=true dotnet test tests/BookLook.IntegrationTests
 
 ## Production Deployment (`https://globalaudience.ca/book-look`)
 
-### 1. Prepare Environment Secrets (Never Committed to Git)
+### 1. Check Out the SaaS Branch on Your Server
 
-On your production server, clone the repository and create `.env` from `.env.example`:
+If you are upgrading an existing single-household deployment from `main`, back up your current PostgreSQL database first:
 
 ```bash
-cp .env.example .env
-chmod 600 .env
+docker compose exec postgres pg_dump -U booklook booklook > booklook-main-backup-$(date +%F).sql
 ```
 
-Generate a strong 256-bit AES-GCM encryption key:
+Fetch and switch to the SaaS branch:
 
 ```bash
-openssl rand -base64 32
+git fetch origin
+git checkout feat/saas-multi-tenant-auth
+git pull
 ```
 
-Set these values in `.env`:
-- `POSTGRES_PASSWORD`: strong random database password
-- `REDIS_PASSWORD`: strong random Redis password
-- `BOOKLOOK_ENCRYPTION_KEY`: 32-byte Base64 output from `openssl rand -base64 32` (**back this up in a password manager / KMS**—losing it makes stored encrypted library cards and MFA secrets unreadable)
-- `BOOKLOOK_PUBLIC_BASE_URL=https://globalaudience.ca/book-look` (used for clickable verification, invite, and password-reset links)
-- **Outbound Email (Resend — recommended, free tier 3,000 emails/mo):**
-  - Verify a sending subdomain like `mail.globalaudience.ca` in Resend DNS (no paid mailbox needed).
-  - Set `RESEND_API_KEY`, `BOOKLOOK_EMAIL_FROM="Book Look <noreply@mail.globalaudience.ca>"`, and `BOOKLOOK_EMAIL_REPLY_TO` (your personal inbox, kept strictly in `.env`).
-  - Optionally set `BOOKLOOK_REQUIRE_EMAIL_VERIFICATION=true` once verified.
-- **Alternative (Private Mailpit Catch-All Inbox):** Leave `RESEND_API_KEY` blank, set `SMTP_HOST=mailpit` + `SMTP_PORT=1025`, start with `docker compose --profile mailpit up -d`, and view privately via SSH tunnel (`ssh -L 8025:127.0.0.1:8025 user@globalaudience.ca` → `http://localhost:8025`).
-- `BOOKLOOK_PATH_BASE=/book-look`
-- `BOOKLOOK_USE_DEMO_PROVIDERS=false`
-- `BOOKLOOK_HOST_PORT=8086` (bound only to `127.0.0.1` so Nginx handles TLS termination without conflicting with other apps on the same host)
+### 2. Configure `.env` with Resend & Secrets (Never Committed to Git)
 
-### 2. Launch with Docker Compose
+On a fresh server, copy `.env.example` first (`cp .env.example .env && chmod 600 .env`) and generate an AES-256-GCM master key with `openssl rand -base64 32`.
+
+On an existing server, update `.env`:
+- **Remove** `BOOKLOOK_HOUSEHOLD_PASSPHRASE` (replaced by per-family email + password + optional TOTP MFA).
+- **Keep** your existing `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `BOOKLOOK_ENCRYPTION_KEY`, `BOOKLOOK_PATH_BASE=/book-look`, `BOOKLOOK_USE_DEMO_PROVIDERS=false`, and `BOOKLOOK_HOST_PORT=8086`.
+- **Add** the Resend & public URL settings (requires your domain, e.g. `globalaudience.ca`, to show **Verified** in the Resend dashboard—no paid mailbox needed):
+
+```dotenv
+BOOKLOOK_PUBLIC_BASE_URL=https://globalaudience.ca/book-look
+RESEND_API_KEY=re_your_resend_api_key
+BOOKLOOK_EMAIL_FROM=Book Look <noreply@globalaudience.ca>
+BOOKLOOK_EMAIL_REPLY_TO=your-personal-email@example.com
+BOOKLOOK_REQUIRE_EMAIL_VERIFICATION=true
+```
+
+> **Note:** Book Look calls the Resend HTTPS API (`POST https://api.resend.com/emails`) over port 443, so outbound SMTP ports do not need to be open. If you ever want a private local/SSH-tunnelled catch-all inbox instead, leave `RESEND_API_KEY` blank, set `SMTP_HOST=mailpit` + `SMTP_PORT=1025`, and launch with `docker compose --profile mailpit up -d` (`ssh -L 8025:127.0.0.1:8025 user@globalaudience.ca`).
+
+### 3. Rebuild Containers (and Reset Schema if Upgrading from `main`)
+
+Because `feat/saas-multi-tenant-auth` introduces the multi-tenant schema (`families`, `users`, `mfa_recovery_codes`, `family_invitations`, `security_audit_events`, and `FamilyId` foreign keys) using `EnsureCreatedAsync()`, recreate the database volume when upgrading from the single-household `main` branch:
 
 ```bash
+# Upgrading from single-household 'main' (wipes old schema & cache so fresh SaaS tables are created):
+docker compose down -v
+
+# Build and start PostgreSQL 17, Redis 7, and Book Look Web:
 docker compose up -d --build
 ```
+
+*(For routine future updates on the SaaS branch, use `docker compose up -d --build` without `-v` so your database and sessions are preserved.)*
 
 Verify container health (`postgres`, `redis`, and `web` with its built-in `/health/live` check):
 
@@ -256,24 +270,31 @@ docker compose ps
 curl -s http://127.0.0.1:8086/book-look/health/ready
 ```
 
-### 3. Configure Nginx Reverse Proxy
+### 4. Reverse Proxy (Apache or Nginx)
 
-Include [`deploy/nginx-globalaudience.conf`](deploy/nginx-globalaudience.conf) inside the HTTPS `server { ... }` block for `globalaudience.ca` and reload Nginx:
+No proxy changes are needed if you already host `https://globalaudience.ca/book-look`:
+- **Apache:** Include [`deploy/apache-globalaudience.conf`](deploy/apache-globalaudience.conf) inside your HTTPS `<VirtualHost *:443>` block (`ProxyPreserveHost On`, `X-Forwarded-Proto "https"`, proxying `/book-look/` to `http://127.0.0.1:8086/book-look/`).
+- **Nginx:** Include [`deploy/nginx-globalaudience.conf`](deploy/nginx-globalaudience.conf) inside your HTTPS `server { ... }` block and run `sudo nginx -t && sudo systemctl reload nginx`.
 
-```bash
-sudo nginx -t && sudo systemctl reload nginx
-```
+### 5. First-Time Family Setup & Verification
 
-### 4. Install on iPhone
+1. Open `https://globalaudience.ca/book-look/` and hard-refresh once so the Service Worker updates to `booklook-shell-v4`.
+2. Click **Create Family**, enter your family name, name, email, and a 12+ character password.
+3. Click the verification link sent by Resend to your email inbox (`noreply@globalaudience.ca`).
+4. Sign in, go to **Account → Enable Authenticator App (MFA)** (optional, recommended) to scan the offline QR code and save your 8 recovery codes.
+5. Go to **Cards → + Add Card** to add your family's KPL and WPL library cards, then tap **Sync All**.
+6. Optionally invite other family members under **Account → Invite a Family Member**—Resend will email them a one-click join link.
+
+### 6. Install on iPhone
 
 1. Open Safari on iPhone and navigate to `https://globalaudience.ca/book-look/`.
-2. Sign in with your family email, password, and MFA code (sessions persist for 14 days via the `booklook_dataprotection` volume).
+2. Sign in with your family email, password, and MFA code if enabled (sessions persist for 14 days via the `booklook_dataprotection` volume).
 3. Tap **Share → Add to Home Screen → Add**.
 4. Launch **Book Look** directly from the iPhone Home Screen!
 
-### 5. Database Backups
+### 7. Database Backups
 
-Back up PostgreSQL regularly (your family's catalog history, checkout date ranges, and ratings live in the `booklook_pgdata` volume):
+Back up PostgreSQL regularly (all families' accounts, encrypted library cards, checkout date ranges, and ratings live in the `booklook_pgdata` volume):
 
 ```bash
 docker compose exec postgres pg_dump -U booklook booklook > booklook-backup-$(date +%F).sql

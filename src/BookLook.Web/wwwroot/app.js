@@ -541,6 +541,7 @@ async function loadCatalog() {
           ${c.callNumber ? `<span>${escapeHtml(c.callNumber)}</span>` : ""}
           ${c.publisher ? `<span>${escapeHtml(c.publisher)}${c.publicationYear ? ` (${c.publicationYear})` : ""}</span>` : ""}
         </div>
+        ${c.catalogUrl ? `<div class="card-actions"><a class="btn btn-ghost btn-sm" href="${escapeHtml(c.catalogUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Catalogue ↗</a></div>` : ""}
       </article>
     `;
   }).join("");

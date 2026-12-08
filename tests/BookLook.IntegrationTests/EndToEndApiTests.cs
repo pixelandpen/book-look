@@ -219,11 +219,17 @@ public sealed class EndToEndApiTests
             notes = "Returned before finishing"
         })).StatusCode);
 
-        // 11. Verify Catalog endpoint contains all persisted family entries
+        // 11. Verify Catalog endpoint contains all persisted family entries with direct Vega catalogue links
         var catalog = await client.GetFromJsonAsync<List<CatalogItemSummaryDto>>("/api/catalog", JsonOptions);
         Assert.NotNull(catalog);
         Assert.Equal(10, catalog.Count);
         Assert.Contains(catalog, c => c.Id == eligible.CatalogItemId && c.AverageRating == 5.0);
+        Assert.All(catalog, c =>
+        {
+            Assert.NotNull(c.CatalogUrl);
+            Assert.Contains("/search/card?id=", c.CatalogUrl, StringComparison.Ordinal);
+            Assert.Contains("entityType=FormatGroup", c.CatalogUrl, StringComparison.Ordinal);
+        });
     }
 
     [Fact]

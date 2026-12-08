@@ -222,6 +222,65 @@ public sealed class LibraryParsersTests
     }
 
     [Fact]
+    public void ParseVegaHoldsJson_RecognizesSierraSingleLetterReadyForPickupCodesIncludingBibHoldB()
+    {
+        // Real Vega Discover / III Sierra wire format: top-level array with single-letter status codes
+        // "b" = BibReadyToPickUp, "i" = ItemReadyToPickUp, "j" = VolumeReadyToPickUp,
+        // "r" = OverdriveItemReadyToBorrow, "t" = InTransit, "0" = Waiting
+        const string sierraHoldsJson = """
+        [
+          {
+            "id": "hold-b",
+            "resource": { "id": "fg-1", "type": "FormatGroup", "title": "Bib Hold Ready" },
+            "status": "b",
+            "location": "Main Library",
+            "expirationDate": "2026-12-15T23:59:59Z",
+            "frozen": false
+          },
+          {
+            "id": "hold-i",
+            "resource": { "id": "fg-2", "type": "FormatGroup", "title": "Item Hold Ready" },
+            "status": "i",
+            "location": "Eastside Branch",
+            "expirationDate": "2026-12-14T23:59:59Z",
+            "frozen": false
+          },
+          {
+            "id": "hold-r",
+            "resource": { "id": "fg-3", "type": "FormatGroup", "title": "OverDrive Ready" },
+            "status": "r",
+            "allowedActions": ["getIt"],
+            "frozen": false
+          },
+          {
+            "id": "hold-t",
+            "resource": { "id": "fg-4", "type": "FormatGroup", "title": "In Transit Book" },
+            "status": "t",
+            "frozen": false
+          },
+          {
+            "id": "hold-0",
+            "resource": { "id": "fg-5", "type": "FormatGroup", "title": "Waiting Book" },
+            "status": "0",
+            "priority": 4,
+            "frozen": false
+          }
+        ]
+        """;
+
+        var holds = VegaCasCatalogClient.ParseVegaHoldsJson(sierraHoldsJson, "https://wpl-kitch.ca.iiivega.com");
+
+        Assert.Equal(5, holds.Count);
+        Assert.Equal(HoldStatus.ReadyForPickup, holds[0].Status);
+        Assert.Equal(new DateOnly(2026, 12, 15), holds[0].PickupByDate);
+        Assert.Equal(HoldStatus.ReadyForPickup, holds[1].Status);
+        Assert.Equal(HoldStatus.ReadyForPickup, holds[2].Status);
+        Assert.Equal(HoldStatus.InTransit, holds[3].Status);
+        Assert.Equal(HoldStatus.Pending, holds[4].Status);
+        Assert.Equal(4, holds[4].QueuePosition);
+    }
+
+    [Fact]
     public void ParseRenewalResponseJson_HandlesSuccessAndHoldRejection()
     {
         var success = VegaCasCatalogClient.ParseRenewalResponseJson(

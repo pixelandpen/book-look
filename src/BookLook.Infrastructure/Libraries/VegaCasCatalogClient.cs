@@ -397,21 +397,33 @@ public sealed class VegaCasCatalogClient(
     {
         try
         {
-            using var holdsReq = CreateVegaRequest(HttpMethod.Get, "/api/search-result/patrons/me/holds", "1");
+            using var holdsReq = CreateVegaRequest(HttpMethod.Get, "/api/search-result/patrons/me/holds?placedHoldIds=", "1");
             using var response = await apiHttp.SendAsync(holdsReq, cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {
-                logger.LogDebug("Vega holds endpoint returned HTTP {StatusCode} for {Library}.", (int)response.StatusCode, librarySystem.ShortCode());
+                logger.LogWarning(
+                    "Vega holds endpoint returned HTTP {StatusCode} for {Library}.",
+                    (int)response.StatusCode,
+                    librarySystem.ShortCode());
                 return null;
             }
 
             var json = await response.Content.ReadAsStringAsync(cancellationToken);
-            return ParseVegaHoldsJson(json, portalBaseUrl);
+            var parsed = ParseVegaHoldsJson(json, portalBaseUrl);
+            var readyCount = parsed.Count(h => h.Status == HoldStatus.ReadyForPickup);
+
+            logger.LogInformation(
+                "Fetched {Count} hold(s) ({ReadyCount} ready for pickup) from {Library} Vega API.",
+                parsed.Count,
+                readyCount,
+                librarySystem.ShortCode());
+
+            return parsed;
         }
         catch (Exception ex)
         {
-            logger.LogDebug(ex, "Optional holds fetch failed for {Library}.", librarySystem.ShortCode());
+            logger.LogWarning(ex, "Optional holds fetch failed for {Library}.", librarySystem.ShortCode());
             return null;
         }
     }
@@ -695,9 +707,10 @@ public sealed class VegaCasCatalogClient(
                 LibraryParsingHelpers.GetStringProperty(entry, "placedDate", "requestDate", "createdDate", "placed"));
             var queuePosition = LibraryParsingHelpers.GetIntProperty(entry, "queuePosition", "priority", "position", "holdQueuePosition");
             var isReady = LibraryParsingHelpers.GetBoolProperty(entry, "readyForPickup", "isReady", "availableForPickup", "isReadyForPickup");
+            var canGetIt = HasAllowedAction(entry, "getIt");
             var isFrozen = LibraryParsingHelpers.GetBoolProperty(entry, "frozen", "isFrozen", "suspended") ?? false;
 
-            var status = isFrozen ? HoldStatus.Suspended : ParseHoldStatus(statusRaw, isReady);
+            var status = isFrozen ? HoldStatus.Suspended : ParseHoldStatus(statusRaw, isReady, canGetIt);
 
             var holdResourceId = GetFlexibleId(meta, "id") ?? catalogId;
             var holdEntityType = LibraryParsingHelpers.GetStringProperty(meta, "type", "entityType")
@@ -1076,9 +1089,9 @@ public sealed class VegaCasCatalogClient(
         }
     }
 
-    private static HoldStatus ParseHoldStatus(string? raw, bool? isReady)
+    private static HoldStatus ParseHoldStatus(string? raw, bool? isReady, bool canGetIt = false)
     {
-        if (isReady == true)
+        if (isReady == true || canGetIt)
         {
             return HoldStatus.ReadyForPickup;
         }
@@ -1088,36 +1101,70 @@ public sealed class VegaCasCatalogClient(
             return HoldStatus.Pending;
         }
 
-        if (raw.Contains("ready", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("pickup", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("available", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(raw, "ItemReadyToPickUp", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(raw, "BibReadyToPickUp", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(raw, "i", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(raw, "j", StringComparison.OrdinalIgnoreCase))
+        var trimmed = raw.Trim();
+
+        // Vega Discover / III Sierra wire codes:
+        // "b" = BibReadyToPickUp, "i" = ItemReadyToPickUp, "j" = VolumeReadyToPickUp, "r" = OverdriveItemReadyToBorrow
+        if (trimmed.Contains("ready", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Contains("pickup", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Contains("pick up", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Contains("available", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Contains("hold shelf", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "ItemReadyToPickUp", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "BibReadyToPickUp", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "VolumeReadyToPickUp", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "OverdriveItemReadyToBorrow", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "b", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "i", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "j", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "r", StringComparison.OrdinalIgnoreCase))
         {
             return HoldStatus.ReadyForPickup;
         }
 
-        if (raw.Contains("transit", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(raw, "t", StringComparison.OrdinalIgnoreCase))
+        if (trimmed.Contains("transit", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Contains("mail", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "ItemSentByMail", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "t", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "s", StringComparison.OrdinalIgnoreCase))
         {
             return HoldStatus.InTransit;
         }
 
-        if (raw.Contains("suspend", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("pause", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("frozen", StringComparison.OrdinalIgnoreCase))
+        if (trimmed.Contains("suspend", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Contains("pause", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Contains("frozen", StringComparison.OrdinalIgnoreCase))
         {
             return HoldStatus.Suspended;
         }
 
-        if (raw.Contains("cancel", StringComparison.OrdinalIgnoreCase))
+        if (trimmed.Contains("cancel", StringComparison.OrdinalIgnoreCase))
         {
             return HoldStatus.Cancelled;
         }
 
         return HoldStatus.Pending;
+    }
+
+    private static bool HasAllowedAction(JsonElement entry, string actionName)
+    {
+        if (entry.ValueKind != JsonValueKind.Object ||
+            !entry.TryGetProperty("allowedActions", out var actions) ||
+            actions.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        foreach (var item in actions.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String &&
+                string.Equals(item.GetString(), actionName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static JsonElement? GetNestedObject(JsonElement element, params string[] names)

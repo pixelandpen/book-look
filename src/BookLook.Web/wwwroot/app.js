@@ -1015,6 +1015,8 @@ function wireEvents() {
     try {
       const res = await apiFetch("/api/members/sync-all", { method: "POST" });
       await loadDashboard(true);
+      if (!$("view-history").classList.contains("hidden")) await loadHistory();
+      if (!$("view-catalog").classList.contains("hidden")) await loadCatalog();
       showToast(`Synced ${res.succeededCount}/${res.totalMembers} library cards.`);
     } catch (err) {
       showToast(err.message);

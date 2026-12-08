@@ -362,7 +362,7 @@ app.MapGet("/sw.js", (HttpContext httpContext) =>
     var shellUrl = string.IsNullOrEmpty(basePath) ? "/" : $"{basePath}/";
 
     var sw = $$"""
-    const CACHE_NAME = 'booklook-shell-v2';
+    const CACHE_NAME = 'booklook-shell-v3';
     const BASE_PATH = '{{basePath}}';
     const SHELL_ASSETS = [
       '{{shellUrl}}',

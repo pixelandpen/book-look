@@ -378,7 +378,7 @@ public sealed class CheckoutService(
                 Publisher: ci.Publisher,
                 PublicationYear: ci.PublicationYear,
                 CoverImageUrl: ci.CoverImageUrl,
-                CatalogUrl: ci.CatalogUrl,
+                CatalogUrl: CheckoutMapper.ResolveCatalogUrl(ci),
                 TotalCheckouts: familyCheckouts.Count,
                 IsCurrentlyCheckedOut: familyCheckouts.Any(r => r.ReturnedOn is null),
                 LastCheckedOutOn: latest?.FirstCheckedOutOn,

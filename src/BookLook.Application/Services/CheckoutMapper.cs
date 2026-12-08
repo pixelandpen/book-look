@@ -50,7 +50,7 @@ public static class CheckoutMapper
             Isbn: record.CatalogItem.Isbn,
             CallNumber: record.CatalogItem.CallNumber,
             CoverImageUrl: record.CatalogItem.CoverImageUrl,
-            CatalogUrl: record.CatalogItem.CatalogUrl,
+            CatalogUrl: ResolveCatalogUrl(record.CatalogItem),
             FirstCheckedOutOn: record.FirstCheckedOutOn,
             DueDate: record.DueDate,
             ReturnedOn: record.ReturnedOn,
@@ -148,7 +148,7 @@ public static class CheckoutMapper
             Title: hold.CatalogItem.Title,
             Author: hold.CatalogItem.Author,
             MediaType: hold.CatalogItem.MediaType,
-            CatalogUrl: hold.CatalogItem.CatalogUrl,
+            CatalogUrl: ResolveCatalogUrl(hold.CatalogItem),
             Status: hold.Status,
             StatusLabel: label,
             PickupLocation: hold.PickupLocation,
@@ -156,5 +156,25 @@ public static class CheckoutMapper
             QueuePosition: hold.QueuePosition,
             PlacedOn: hold.PlacedOn,
             IsReadyForPickup: hold.Status == HoldStatus.ReadyForPickup);
+    }
+
+    /// <summary>
+    /// Returns the stored deep-link URL when it points to a specific catalogue item or search,
+    /// or builds a filtered Vega Discover search URL when only a bare portal homepage was stored.
+    /// </summary>
+    public static string ResolveCatalogUrl(CatalogItem item)
+    {
+        if (!string.IsNullOrWhiteSpace(item.CatalogUrl) &&
+            Uri.TryCreate(item.CatalogUrl, UriKind.Absolute, out var uri) &&
+            !string.IsNullOrEmpty(uri.AbsolutePath.Trim('/')))
+        {
+            return item.CatalogUrl;
+        }
+
+        var baseHost = item.LibrarySystem == LibrarySystem.Kpl
+            ? "https://kpl-kitch.ca.iiivega.com"
+            : "https://wpl-kitch.ca.iiivega.com";
+
+        return $"{baseHost}/search?query={Uri.EscapeDataString(item.Title)}&searchType=everything";
     }
 }

@@ -1,3 +1,4 @@
+using BookLook.Application.Services;
 using BookLook.Domain.Entities;
 using BookLook.Domain.Enums;
 using BookLook.Domain.Extensions;
@@ -139,5 +140,36 @@ public sealed class CheckoutDomainRulesTests
         var found = list["CHK-100"];
         Assert.NotNull(found);
         Assert.Contains("chk-100", list.ExternalCheckoutIds);
+    }
+
+    [Fact]
+    public void ResolveCatalogUrl_FallsBackToFilteredSearchForBareHomepage_AndPreservesDeepLinks()
+    {
+        var bareHomepageItem = new CatalogItem
+        {
+            LibrarySystem = LibrarySystem.Kpl,
+            ExternalCatalogId = "bib-1",
+            Title = "Project Hail Mary",
+            CatalogUrl = "https://kpl-kitch.ca.iiivega.com",
+            FirstSeenAt = Now,
+            LastSeenAt = Now
+        };
+
+        var fallbackUrl = CheckoutMapper.ResolveCatalogUrl(bareHomepageItem);
+        Assert.Equal(
+            "https://kpl-kitch.ca.iiivega.com/search?query=Project%20Hail%20Mary&searchType=everything",
+            fallbackUrl);
+
+        var deepLinkItem = new CatalogItem
+        {
+            LibrarySystem = LibrarySystem.Wpl,
+            ExternalCatalogId = "bib-2",
+            Title = "Dune: Part Two",
+            CatalogUrl = "https://wpl-kitch.ca.iiivega.com/search/card?id=74474912-8be1-4454-8749-128be1b4548f&entityType=FormatGroup",
+            FirstSeenAt = Now,
+            LastSeenAt = Now
+        };
+
+        Assert.Equal(deepLinkItem.CatalogUrl, CheckoutMapper.ResolveCatalogUrl(deepLinkItem));
     }
 }
